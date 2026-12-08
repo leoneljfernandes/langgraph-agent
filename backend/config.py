@@ -1,0 +1,65 @@
+"""Configuración centralizada del proyecto.
+
+Las variables de entorno se cargan desde .env o el entorno del deploy.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Settings:
+    # ── Supabase ──────────────────────────────────────────────
+    supabase_url: str = field(default_factory=lambda: os.getenv("SUPABASE_URL", ""))
+    supabase_service_key: str = field(
+        default_factory=lambda: os.getenv("SUPABASE_SERVICE_KEY", "")
+    )
+
+    # ── OpenRouter (API compatible OpenAI) ────────────────────
+    openrouter_api_key: str = field(
+        default_factory=lambda: os.getenv("OPENROUTER_API_KEY", "")
+    )
+    openrouter_base_url: str = field(
+        default_factory=lambda: os.getenv(
+            "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
+        )
+    )
+    embedding_model: str = field(
+        default_factory=lambda: os.getenv(
+            "OPENROUTER_EMBEDDING_MODEL", "openai/text-embedding-3-small"
+        )
+    )
+    chat_model: str = field(
+        default_factory=lambda: os.getenv(
+            "OPENROUTER_CHAT_MODEL", "openai/gpt-4o-mini"
+        )
+    )
+
+    # ── LangFuse ──────────────────────────────────────────────
+    langfuse_public_key: str = field(
+        default_factory=lambda: os.getenv("LANGFUSE_PUBLIC_KEY", "")
+    )
+    langfuse_secret_key: str = field(
+        default_factory=lambda: os.getenv("LANGFUSE_SECRET_KEY", "")
+    )
+    langfuse_host: str = field(
+        default_factory=lambda: os.getenv("LANGFUSE_HOST", "http://localhost:3000")
+    )
+
+    # ── RAG ───────────────────────────────────────────────────
+    chunk_size: int = 800
+    chunk_overlap: int = 200
+    top_k: int = 5
+    similarity_threshold: float = 0.4
+
+    @property
+    def openai_client_kwargs(self) -> dict:
+        return {
+            "api_key": self.openrouter_api_key,
+            "base_url": self.openrouter_base_url,
+        }
+
+
+settings = Settings()

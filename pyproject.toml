@@ -1,0 +1,26 @@
+[project]
+name = "doc-agent"
+version = "0.1.0"
+description = "RAG agent sobre documentación técnica con LangGraph + pgvector"
+authors = [
+    { name = "leoneljfernandes", email = "leojfernandes@protonmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165.2",
+    "httpx>=0.28,<0.29",
+    "langchain-core>=1.9.2",
+    "langfuse>=5.3.0",
+    "langgraph>=1.2.25",
+    "openai>=3.65.0",
+    "python-dotenv>=1.2.4",
+    "supabase>=2.0,<3",
+    "uvicorn>=0.55.0",
+]
+
+[project.scripts]
+doc-agent = "backend.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
