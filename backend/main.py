@@ -19,16 +19,25 @@ from backend.agent.state import AgentState
 from backend.agent.stream import stream_agent_events
 from backend.memory import load_history
 from backend.tracing import init_langfuse
+from backend.otel import init_tracing, instrument_fastapi
+from backend.mcp.client import init_mcp, shutdown_mcp
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Tracing (OTel + LangFuse)
+    init_tracing()
+    instrument_fastapi(app)
     init_langfuse()
+
+    # MCP
+    await init_mcp()
     yield
+    await shutdown_mcp()
 
 
 app = FastAPI(
-    title="Doc-Agent API",
+    title="LangGraph-Agent API",
     version="0.2.0",
     description="Agente RAG con LangGraph sobre documentación técnica.",
     lifespan=lifespan,
@@ -106,6 +115,9 @@ async def ask_stream_endpoint(req: AskRequest):
     initial_state: AgentState = {
         "question": req.question,
         "session_id": req.session_id,
+        "guard_blocked": False,
+        "guard_reason": None,
+        "guard_verdict": None,
         "route": None,
         "route_reason": None,
         "retrieved_chunks": [],
@@ -114,6 +126,7 @@ async def ask_stream_endpoint(req: AskRequest):
         "conversation_history": history,
         "response": "",
         "citations": [],
+        "hallucination_warning": None,
         "trace_id": None,
     }
 

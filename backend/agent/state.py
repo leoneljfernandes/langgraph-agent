@@ -17,13 +17,18 @@ class AgentState(TypedDict):
     question: str
     session_id: str | None  # Para memoria de conversación
 
+    # Guardrails
+    guard_blocked: bool  # True si el input guard bloqueó la pregunta
+    guard_reason: str | None  # Por qué se bloqueó
+    guard_verdict: str | None  # "pass" | "blocked_topic" | "blocked_injection"
+
     # Router
     route: Route | None  # Clasificación de la pregunta
     route_reason: str | None  # Por qué se eligió esa ruta
 
     # Retrieval
     retrieved_chunks: list[dict]  # Resultados de pgvector
-    web_results: list[dict]  # Resultados web (F3+)
+    web_results: list[dict]  # Resultados web
 
     # Contexto ensamblado
     context: str  # Texto del contexto para el LLM
@@ -32,6 +37,7 @@ class AgentState(TypedDict):
     # Output
     response: str  # Respuesta final
     citations: list[dict]  # Citas formateadas
+    hallucination_warning: str | None  # Advertencia si se detectó posible alucinación
 
     # Tracing
     trace_id: str | None

@@ -1,4 +1,4 @@
-# Doc-Agent: Arquitectura del Sistema
+# LangGraph-Agent: Arquitectura del Sistema
 
 > Asistente de documentación técnica con RAG + LangGraph + MCP + monitoreo completo.
 > Proyecto para aprender y llevar a producción con Vercel + Supabase.
@@ -50,7 +50,7 @@
 | Embeddings | **OpenAI text-embedding-3-small** | 1536 dims, balance calidad/costo |
 | LLM | **GPT-4o-mini** (dev) / **GPT-4o** (prod) |
 | Frontend | **Next.js (App Router)** → Vercel |
-| MCP Framework | **FastMCP** | Ya lo usás en SecondBrain |
+| MCP Framework | **FastMCP** | Framework rápido para servidores MCP |
 
 ### Observabilidad
 
@@ -425,7 +425,6 @@ Cada nodo emite eventos SSE para dar feedback en vivo:
 
 | Server | Herramientas | Source |
 |--------|-------------|--------|
-| **SecondBrain MCP** | `list_notes`, `read_note`, `search_notes` | Ya existe en `~/SecondBrain/mcp_Server.py` |
 | **Web Search MCP** | `search_web(query)` → resultados con snippets | Nuevo |
 | **Doc Query MCP** | `query_docs(query, limit)` → consulta directa a pgvector | Nuevo |
 
@@ -437,7 +436,6 @@ class MCPToolNode:
     def __init__(self):
         # Sesiones persistentes a cada MCP server
         self.sessions = {
-            "second_brain": MCPSession("python ~/SecondBrain/mcp_Server.py"),
             "web_search": MCPSession("python mcp/servers/web_search.py"),
         }
 
@@ -711,7 +709,7 @@ services:
 ### Frontend (Next.js en Vercel)
 
 ```
-doc-agent/
+langgraph-agent/
 ├── frontend/                # Next.js App Router
 │   ├── app/
 │   │   ├── page.tsx         # Landing + chat
@@ -804,7 +802,7 @@ Duración estimada: 2-3 hs
 |------|-----|
 | F3.1 | Web Search MCP server (Tavily/DuckDuckGo) |
 | F3.2 | Conexión LangGraph → MCP via MCP client |
-| F3.3 | SecondBrain MCP como tool del agente |
+| F3.3 | Docker Compose para MCP servers |
 | F3.4 | Docker Compose para MCP servers |
 
 ### F4: Guardrails + Evals
@@ -852,29 +850,13 @@ Duración estimada: 2-3 hs
 
 ## 12. Assets existentes que integramos
 
-### SecondBrain (`~/SecondBrain/`)
-
-| Archivo | Qué hace | Lo usamos en doc-agent como |
-|---------|----------|---------------------------|
-| `mcp_Server.py` | MCP server con `list_notes` y `read_note` | MCP Server del agente (Fase 3) |
-| `vector_db.py` | Pipeline de carga: Obsidian → chunk → ChromaDB | Referencia para migrar a pgvector (Fase 1) |
-| `venv/` | Entorno Python | Reemplazar por uv |
-
 ### my-mcp-server (`~/my-mcp-server/`)
 
-| Archivo | Qué hace | Lo usamos en doc-agent como |
+| Archivo | Qué hace | Lo usamos en langgraph-agent como |
 |---------|----------|---------------------------|
 | `pyproject.toml` | Proyecto FastMCP estructurado | Template para nuevos MCP servers |
 | `docker-compose.yml` | Deploy con Docker | Template para el stack de monitoreo |
 | `Dockerfile` | Build de MCP server | Template para Dockerizar servers |
-
-### Migración ChromaDB → Supabase pgvector
-
-Chromadb (`~/SecondBrain/chroma_db/`) actualmente tiene los embeddings locales. En F1 migramos a Supabase:
-
-1. Leer ChromaDB existente
-2. Para cada chunk: `INSERT INTO embeddings(content, embedding, ...)`
-3. El MCP server de SecondBrain se actualiza para consultar Supabase en vez de ChromaDB
 
 ---
 
@@ -898,7 +880,6 @@ LANGFUSE_HOST=http://localhost:3000
 
 # === MCP (opcional) ===
 TAVILY_API_KEY=tvly-...
-SECONDBRAIN_MCP_CMD=python /home/leonel/SecondBrain/mcp_Server.py
 
 # === Monitoring ===
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318

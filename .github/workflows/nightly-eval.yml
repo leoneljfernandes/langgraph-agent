@@ -1,0 +1,72 @@
+# Nightly Eval Pipeline
+#
+# Corre el pipeline de evaluación cada noche para detectar
+# regresiones en el agente (guardrails, RAG, web search).
+#
+# Dependencias necesarias como secrets:
+#   OPENROUTER_API_KEY  — LLM calls
+#   SUPABASE_URL        — pgvector (opcional para evals de RAG)
+#   SUPABASE_SERVICE_KEY
+
+name: Nightly Eval
+
+on:
+  schedule:
+    # Todos los días a las 4:00 AM UTC
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    # Permitir ejecución manual también
+
+env:
+  PYTHON_VERSION: "3.12"
+  UV_VERSION: "0.6"
+
+jobs:
+  guardrails:
+    name: Guardrails Eval
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Run unit tests
+        run: uv run pytest tests/ -v --tb=short
+        env:
+          PYTHONPATH: "."
+
+      - name: Run guardrail eval
+        run: uv run python tests/eval_runner.py --guards-only
+        env:
+          PYTHONPATH: "."
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+
+      - name: Upload eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: |
+            .pytest_cache/
+            tests/golden_queries.json
+          retention-days: 7
+
+  notify:
+    name: Notify on failure
+    needs: guardrails
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Log failure
+        run: |
+          echo "❌ Nightly eval failed for langgraph-agent"
+          echo "Commit: ${{ github.sha }}"
+          echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

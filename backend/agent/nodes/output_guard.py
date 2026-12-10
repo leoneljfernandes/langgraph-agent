@@ -1,40 +1,39 @@
-"""Output guard node: verifica que la respuesta tenga citas válidas."""
+"""Output guard node: verifica respuesta contra el contexto.
+
+Ejecuta dos validaciones:
+1. Citas: agrega fuentes si faltan
+2. Alucinación: detecta afirmaciones no respaldadas
+"""
 
 from __future__ import annotations
 
-import re
-
 from backend.agent.state import AgentState
+from backend.guardrails.output import check_hallucination, ensure_citations
 
 
 async def output_guard_node(state: AgentState) -> AgentState:
-    """Verifica que la respuesta tenga citas a los fragmentos usados.
-
-    Si la respuesta no tiene citas pero usamos chunks, agrega
-    una advertencia. Si hay chunks pero el LLM dijo que no encontró
-    información, no modifica nada.
-    """
+    """Verifica y mejora la respuesta antes de entregarla."""
     response = state.get("response", "")
     citations = state.get("citations", [])
     chunks = state.get("retrieved_chunks", [])
+    context = state.get("context", "")
 
-    # Buscar referencias a [N] en la respuesta
-    found_citations = re.findall(r"\[(\d+)\]", response)
+    # 1. Asegurar citas
+    response = ensure_citations(response, citations, chunks)
 
-    # Si hay chunks pero la respuesta no los cita
-    if chunks and not found_citations and "no encontré" not in response.lower():
-        # Agregar citas al final si el LLM no las puso
-        if citations:
-            source_list = "\n".join(
-                f"[{c['index']}] {c['title']}"
-                for c in citations[:5]
-            )
-            response += f"\n\n---\n**Fuentes:**\n{source_list}"
+    # 2. Detectar posible alucinación
+    warning = await check_hallucination(response, context)
 
-    # Si hay chunks pero el LLM dijo que no encontró, no tocamos
-    # (puede pasar si el chunk no contenía la respuesta específica)
+    # Si hay warning, lo agregamos como nota al final
+    if warning:
+        response += (
+            f"\n\n---\n⚠️ **Nota:** Se detectó una posible afirmación "
+            f"no verificada en los documentos disponibles. "
+            f"Verificá la información con la fuente oficial."
+        )
 
     return {
         **state,
         "response": response,
+        "hallucination_warning": warning,
     }

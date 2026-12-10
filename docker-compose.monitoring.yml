@@ -1,0 +1,119 @@
+# Observability Stack — LangGraph-Agent
+#
+# LangFuse + Grafana + Prometheus + Tempo + Loki
+#
+# Uso:
+#   docker compose -f docker-compose.monitoring.yml up -d
+#   docker compose -f docker-compose.monitoring.yml logs -f
+#   docker compose -f docker-compose.monitoring.yml down
+#
+# Accesos:
+#   Grafana:  http://localhost:3001  (admin/admin)
+#   LangFuse: http://localhost:3000
+#   Prometheus: http://localhost:9091
+
+services:
+
+  # ── LangFuse (self-hosted LLM tracing) ────────────────────
+  langfuse-db:
+    image: postgres:16-alpine
+    container_name: langfuse-db
+    environment:
+      POSTGRES_USER: langfuse
+      POSTGRES_PASSWORD: langfuse
+      POSTGRES_DB: langfuse
+    volumes:
+      - langfuse-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U langfuse"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  langfuse:
+    image: ghcr.io/langfuse/langfuse:latest
+    container_name: langfuse
+    depends_on:
+      langfuse-db:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: postgresql://langfuse:langfuse@langfuse-db:5432/langfuse
+      NEXTAUTH_SECRET: langgraph-agent-dev-secret
+      NEXTAUTH_URL: http://localhost:3000
+      SALT: langgraph-agent-dev-salt
+      LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES: "false"
+    restart: unless-stopped
+
+  # ── Prometheus (metrics) ──────────────────────────────────
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: langgraph-agent-prometheus
+    ports:
+      - "9091:9090"
+    volumes:
+      - ./infra/monitoring/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+    restart: unless-stopped
+
+  # ── Tempo (distributed traces) ────────────────────────────
+  tempo:
+    image: grafana/tempo:latest
+    container_name: langgraph-agent-tempo
+    ports:
+      - "3200:3200"   # Tempo HTTP
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP
+    volumes:
+      - ./infra/monitoring/tempo.yml:/etc/tempo/tempo.yml:ro
+      - tempo-data:/tmp/tempo
+    command:
+      - "-config.file=/etc/tempo/tempo.yml"
+    restart: unless-stopped
+
+  # ── Loki (log aggregation) ────────────────────────────────
+  loki:
+    image: grafana/loki:latest
+    container_name: langgraph-agent-loki
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./infra/monitoring/loki:/etc/loki:ro
+      - loki-data:/tmp/loki
+    command:
+      - "-config.file=/etc/loki/loki.yml"
+    restart: unless-stopped
+
+  # ── Grafana (dashboards) ──────────────────────────────────
+  grafana:
+    image: grafana/grafana:latest
+    container_name: langgraph-agent-grafana
+    ports:
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_INSTALL_PLUGINS: ""
+    volumes:
+      - ./infra/monitoring/grafana/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
+      - ./infra/monitoring/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
+      - ./infra/monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+      - tempo
+      - loki
+    restart: unless-stopped
+
+
+volumes:
+  langfuse-pgdata:
+  prometheus-data:
+  tempo-data:
+  loki-data:
+  grafana-data:

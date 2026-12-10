@@ -1,4 +1,4 @@
-# Variables de entorno — doc-agent
+# Variables de entorno — langgraph-agent
 
 Creá un archivo `.env` en la raíz del proyecto con estas variables:
 

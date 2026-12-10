@@ -1,0 +1,103 @@
+{
+  "title": "LangGraph-Agent Performance",
+  "uid": "langgraph-agent-performance",
+  "tags": ["langgraph-agent", "llm"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "panels": [
+    {
+      "title": "Request Rate",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 0},
+      "targets": [
+        {
+          "expr": "rate(http_requests_total{job=\"langgraph-agent\"}[5m])",
+          "legendFormat": "{{method}} {{route}}"
+        }
+      ]
+    },
+    {
+      "title": "Latency P95",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 0},
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{job=\"langgraph-agent\"}[5m])) by (le))",
+          "legendFormat": "P95"
+        },
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(http_request_duration_seconds_bucket{job=\"langgraph-agent\"}[5m])) by (le))",
+          "legendFormat": "P50"
+        }
+      ]
+    },
+    {
+      "title": "Error Rate",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 0},
+      "targets": [
+        {
+          "expr": "rate(http_requests_total{job=\"langgraph-agent\",status=~\"5..\"}[5m]) / rate(http_requests_total{job=\"langgraph-agent\"}[5m])",
+          "legendFormat": "5xx rate"
+        }
+      ]
+    },
+    {
+      "title": "HTTP Status Breakdown",
+      "type": "piechart",
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 8},
+      "targets": [
+        {
+          "expr": "sum(rate(http_requests_total{job=\"langgraph-agent\"}[5m])) by (status)"
+        }
+      ]
+    },
+    {
+      "title": "Active Requests",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 8},
+      "targets": [
+        {
+          "expr": "sum(http_requests_active{job=\"langgraph-agent\"})",
+          "legendFormat": "active"
+        }
+      ]
+    },
+    {
+      "title": "LLM Token Usage (estimated)",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 8},
+      "targets": [
+        {
+          "expr": "rate(llm_token_usage_total{job=\"langgraph-agent\"}[5m])",
+          "legendFormat": "{{model}} {{type}}"
+        }
+      ]
+    },
+    {
+      "title": "Traces (Tempo)",
+      "type": "traces",
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 16},
+      "targets": [
+        {
+          "datasource": {"type": "tempo", "uid": "tempo"},
+          "query": "{.service_name=\"langgraph-agent\"}"
+        }
+      ]
+    },
+    {
+      "title": "Recent Logs (Loki)",
+      "type": "logs",
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 24},
+      "targets": [
+        {
+          "datasource": {"type": "loki", "uid": "loki"},
+          "expr": "{job=\"langgraph-agent\"} |= \"\"",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

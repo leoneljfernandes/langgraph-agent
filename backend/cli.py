@@ -1,10 +1,10 @@
 """CLI entrypoints para tareas de administración.
 
 Uso:
-    uv run doc-agent serve         # Inicia el servidor FastAPI
-    uv run doc-agent ingest         # Corre el pipeline de ingestión
-    uv run doc-agent schema         # Imprime el schema SQL de Supabase
-    uv run doc-agent ask            # Modo interactivo de preguntas
+    uv run langgraph-agent serve         # Inicia el servidor FastAPI
+    uv run langgraph-agent ingest         # Corre el pipeline de ingestión
+    uv run langgraph-agent schema         # Imprime el schema SQL de Supabase
+    uv run langgraph-agent ask            # Modo interactivo de preguntas
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ def main():
         _ask()
     else:
         print(f"Comando desconocido: {args[0]}")
-        print("Usa: doc-agent [serve|ingest|schema|ask]")
+        print("Usa: langgraph-agent [serve|ingest|schema|ask]")
         sys.exit(1)
 
 
@@ -53,7 +53,7 @@ def _ask():
     from backend.agent import ask
 
     session_id = "cli-session"
-    print("🧠 Doc-Agent interactivo (escribí 'salir' para terminar)\n")
+    print("🧠 LangGraph-Agent interactivo (escribí 'salir' para terminar)\n")
 
     while True:
         try:

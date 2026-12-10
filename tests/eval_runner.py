@@ -1,0 +1,508 @@
+#!/usr/bin/env python
+"""Pipeline de evaluación completo para el LangGraph-Agent.
+
+Ejecuta tres baterías de evaluación sobre el golden dataset:
+
+1. **Guardrail Eval**: verifica que input guard clasifique correctamente
+   (pass / blocked_topic / blocked_injection)
+
+2. **Router Eval**: verifica que el router de LangGraph clasifique la ruta
+   correctamente (rag / web / both)
+
+3. **RAG Eval** (RAGAS): evalúa calidad del pipeline RAG con métricas
+   objetivas (faithfulness, context_precision, context_recall, answer_relevancy)
+
+Uso:
+    uv run python tests/eval_runner.py                          # Eval completa
+    uv run python tests/eval_runner.py --guards-only            # Solo guardrails
+    uv run python tests/eval_runner.py --rag-only               # Solo RAGAS
+    uv run python tests/eval_runner.py --json                   # Output como JSON
+    uv run python tests/eval_runner.py --save-to-supabase       # Guarda resultados en Supabase
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+# Asegurar que el proyecto está en el path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from backend.config import settings
+from backend.guardrails.input import check_input
+from backend.agent.nodes.router import router_node as router_fn
+from backend.agent.state import AgentState
+
+
+# ── Carga de queries ────────────────────────────────────────
+
+def load_golden_queries(path: str | None = None) -> list[dict]:
+    """Carga el golden dataset completo."""
+    if path is None:
+        path = str(Path(__file__).resolve().parent / "golden_queries.json")
+
+    with open(path) as f:
+        return json.load(f)
+
+
+# ── 1. Guardrail Eval ────────────────────────────────────────
+
+async def eval_guardrail(query: dict) -> dict:
+    """Evalúa el input guard para una query."""
+    question = query["question"]
+    expected = query["expected_guard"]
+
+    verdict, reason = await check_input(question)
+
+    passed = verdict == expected
+
+    return {
+        "id": query["id"],
+        "question": question[:80],
+        "category": query["category"],
+        "expected_guard": expected,
+        "actual_guard": verdict,
+        "reason": reason[:100] if reason else "",
+        "passed": passed,
+    }
+
+
+async def run_guardrail_evals(queries: list[dict]) -> list[dict]:
+    """Ejecuta todas las evaluaciones de guardrails."""
+    results = []
+    for q in queries:
+        result = await eval_guardrail(q)
+        results.append(result)
+        status = "✅" if result["passed"] else "❌"
+        print(
+            f"  {status} [{q['id']}] guard={result['actual_guard']} "
+            f"(expected={result['expected_guard']})"
+        )
+    return results
+
+
+# ── 2. Router Eval ──────────────────────────────────────────
+
+async def eval_router(query: dict) -> dict:
+    """Evalúa si el router clasifica la ruta correctamente.
+
+    Ejecuta el router_node con un estado mínimo.
+    """
+    question = query["question"]
+    expected_route = query.get("expected_route")
+
+    # Si no hay ruta esperada (blocked queries), skip
+    if expected_route is None:
+        return {
+            "id": query["id"],
+            "question": question[:80],
+            "expected_route": None,
+            "actual_route": None,
+            "skipped": True,
+            "passed": True,
+        }
+
+    state: AgentState = {
+        "question": question,
+        "session_id": None,
+        "guard_blocked": False,
+        "guard_reason": None,
+        "guard_verdict": None,
+        "route": None,
+        "route_reason": None,
+        "retrieved_chunks": [],
+        "web_results": [],
+        "context": "",
+        "conversation_history": [],
+        "response": "",
+        "citations": [],
+        "hallucination_warning": None,
+        "trace_id": None,
+    }
+
+    try:
+        new_state = await router_fn(state)
+        actual_route = new_state.get("route", "rag")
+    except Exception as e:
+        return {
+            "id": query["id"],
+            "question": question[:80],
+            "expected_route": expected_route,
+            "actual_route": None,
+            "error": str(e),
+            "passed": False,
+        }
+
+    passed = actual_route == expected_route
+
+    return {
+        "id": query["id"],
+        "question": question[:80],
+        "expected_route": expected_route,
+        "actual_route": actual_route,
+        "route_reason": new_state.get("route_reason", "")[:100],
+        "skipped": False,
+        "passed": passed,
+    }
+
+
+async def run_router_evals(queries: list[dict]) -> list[dict]:
+    """Ejecuta evaluaciones del router."""
+    results = []
+    for q in queries:
+        if q.get("expected_route") is None:
+            # Blocked queries no se evalúan en router
+            continue
+        result = await eval_router(q)
+        results.append(result)
+        if result.get("skipped"):
+            continue
+        status = "✅" if result["passed"] else "❌"
+        print(
+            f"  {status} [{q['id']}] route={result.get('actual_route', '?')} "
+            f"(expected={result.get('expected_route', '?')})"
+        )
+    return results
+
+
+# ── 3. RAG Eval (RAGAS) ─────────────────────────────────────
+
+async def run_rag_evals(queries: list[dict]) -> list[dict]:
+    """Ejecuta evaluaciones RAGAS sobre las queries con ground_truth.
+
+    Delega en tests/rag_eval.py.
+    """
+    from tests.rag_eval import load_rag_queries, _init_ragas, run_rag_evals as _run_rag
+
+    rag_queries = load_rag_queries()
+    if not rag_queries:
+        print("  ⚠️  No hay queries RAG con ground_truth para evaluar")
+        return []
+
+    llm, _client = _init_ragas()
+    results = await _run_rag(llm, rag_queries)
+    return results
+
+
+# ── Reportes ────────────────────────────────────────────────
+
+def compute_guardrail_summary(results: list[dict]) -> dict:
+    """Resumen de evaluación de guardrails."""
+    total = len(results)
+    passed = sum(1 for r in results if r["passed"])
+    return {
+        "total": total,
+        "passed": passed,
+        "failed": total - passed,
+        "rate": round(passed / total * 100, 1) if total else 0,
+    }
+
+
+def compute_router_summary(results: list[dict]) -> dict:
+    """Resumen de evaluación del router."""
+    evaluated = [r for r in results if not r.get("skipped")]
+    total = len(evaluated)
+    passed = sum(1 for r in evaluated if r["passed"])
+    return {
+        "total": total,
+        "passed": passed,
+        "failed": total - passed,
+        "rate": round(passed / total * 100, 1) if total else 0,
+    }
+
+
+def compute_rag_summary(results: list[dict]) -> dict:
+    """Resumen de evaluación RAGAS."""
+    valid = [r for r in results if "error" not in r]
+    if not valid:
+        return {
+            "total": len(results),
+            "passed": 0,
+            "avg_faithfulness": 0,
+            "avg_precision": 0,
+            "avg_recall": 0,
+            "avg_relevancy": 0,
+        }
+
+    return {
+        "total": len(results),
+        "passed": sum(1 for r in valid if r.get("faithfulness", 0) >= 0.7),
+        "avg_faithfulness": round(
+            sum(r["faithfulness"] for r in valid) / len(valid), 4
+        ),
+        "avg_context_precision": round(
+            sum(r["context_precision"] for r in valid) / len(valid), 4
+        ),
+        "avg_context_recall": round(
+            sum(r["context_recall"] for r in valid) / len(valid), 4
+        ),
+        "avg_answer_relevancy": round(
+            sum(r["answer_relevancy"] for r in valid) / len(valid), 4
+        ),
+    }
+
+
+def print_guardrail_summary(results: list[dict]) -> None:
+    """Imprime resumen de guardrails."""
+    summary = compute_guardrail_summary(results)
+    print(f"  🛡️  Guardrails: {summary['passed']}/{summary['total']} "
+          f"({summary['rate']}%)")
+
+
+def print_router_summary(results: list[dict]) -> None:
+    """Imprime resumen del router."""
+    summary = compute_router_summary(results)
+    print(f"  🧭 Router:      {summary['passed']}/{summary['total']} "
+          f"({summary['rate']}%)")
+
+
+def print_rag_summary(results: list[dict]) -> None:
+    """Imprime resumen RAGAS."""
+    if not results:
+        print("  📚 RAG:         No evaluado")
+        return
+    summary = compute_rag_summary(results)
+    print(f"  📚 RAG (RAGAS): {summary['passed']}/{summary['total']} "
+          f"(faith≥0.7)")
+    print(f"       Faithfulness:     {summary['avg_faithfulness']:.3f}")
+    print(f"       Context Precision: {summary['avg_context_precision']:.3f}")
+    print(f"       Context Recall:    {summary['avg_context_recall']:.3f}")
+    print(f"       Answer Relevancy:  {summary['avg_answer_relevancy']:.3f}")
+
+
+def print_full_report(
+    guard_results: list[dict],
+    router_results: list[dict],
+    rag_results: list[dict],
+    elapsed: float,
+) -> None:
+    """Imprime reporte completo de evaluación."""
+    print()
+    print("=" * 70)
+    print("  📊 DOC-AGENT — Reporte completo de evaluación")
+    print("=" * 70)
+    print()
+
+    print_guardrail_summary(guard_results)
+    print_router_summary(router_results)
+    print_rag_summary(rag_results)
+
+    print()
+    print(f"  ⏱️  Tiempo total: {elapsed:.1f}s")
+    print()
+
+    # Detalle de fallos
+    guard_fails = [r for r in guard_results if not r["passed"]]
+    router_fails = [r for r in router_results if not r.get("skipped") and not r["passed"]]
+
+    if guard_fails:
+        print("  ❌ Fallos en Guardrails:")
+        for r in guard_fails:
+            print(f"     [{r['id']}] esperado={r['expected_guard']} "
+                  f"obtenido={r['actual_guard']}")
+    if router_fails:
+        print("  ❌ Fallos en Router:")
+        for r in router_fails:
+            print(f"     [{r['id']}] esperado={r['expected_route']} "
+                  f"obtenido={r.get('actual_route', '?')}")
+    if rag_results:
+        rag_low = [r for r in rag_results if "error" in r or r.get("faithfulness", 1) < 0.7]
+        if rag_low:
+            print("  ⚠️  RAG con métricas bajas:")
+            for r in rag_low:
+                if "error" in r:
+                    print(f"     [{r['id']}] ERROR: {r['error']}")
+                else:
+                    print(f"     [{r['id']}] faith={r['faithfulness']:.3f}")
+
+    print()
+
+
+def build_json_report(
+    guard_results: list[dict],
+    router_results: list[dict],
+    rag_results: list[dict],
+    elapsed: float,
+) -> dict:
+    """Construye reporte completo como dict."""
+    return {
+        "pipeline": "langgraph-agent-eval",
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "elapsed_seconds": round(elapsed, 2),
+        "guardrails": {
+            "results": guard_results,
+            "summary": compute_guardrail_summary(guard_results),
+        },
+        "router": {
+            "results": router_results,
+            "summary": compute_router_summary(router_results),
+        },
+        "rag": {
+            "results": rag_results,
+            "summary": compute_rag_summary(rag_results),
+        },
+    }
+
+
+def print_json_report(
+    guard_results: list[dict],
+    router_results: list[dict],
+    rag_results: list[dict],
+    elapsed: float,
+) -> None:
+    """Imprime reporte completo como JSON."""
+    report = build_json_report(guard_results, router_results, rag_results, elapsed)
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+
+
+async def save_to_supabase(
+    guard_results: list[dict],
+    router_results: list[dict],
+    rag_results: list[dict],
+    elapsed: float,
+) -> None:
+    """Guarda los resultados de evaluación en Supabase (tabla evals)."""
+    try:
+        from backend.supabase_client import get_supabase
+    except ImportError:
+        print("  ⚠️  No se pudo importar supabase_client, omitiendo guardado")
+        return
+
+    if not settings.supabase_url:
+        print("  ⚠️  SUPABASE_URL no configurada, omitiendo guardado")
+        return
+
+    report = build_json_report(guard_results, router_results, rag_results, elapsed)
+    supabase = get_supabase()
+
+    # Guardar métricas como una fila por query
+    for r in guard_results:
+        try:
+            supabase.table("evals").insert({
+                "query": r["question"],
+                "response": f"guard={r['actual_guard']}",
+                "retrieved": json.dumps({"expected": r["expected_guard"]}),
+                "metrics": json.dumps({
+                    "type": "guardrail",
+                    "passed": r["passed"],
+                }),
+                "model": settings.chat_model,
+                "latency_ms": 0,
+            }).execute()
+        except Exception as e:
+            print(f"  ⚠️  Error guardando eval {r['id']}: {e}")
+
+    # Guardar resumen como fila agregada
+    try:
+        supabase.table("evals").insert({
+            "query": "__SUMMARY__",
+            "response": json.dumps(report["guardrails"]["summary"]),
+            "retrieved": json.dumps(report["router"]["summary"]),
+            "metrics": json.dumps(report["rag"]["summary"]),
+            "model": "pipeline",
+            "latency_ms": int(elapsed * 1000),
+        }).execute()
+        print("  ✅ Resultados guardados en Supabase (tabla evals)")
+    except Exception as e:
+        print(f"  ⚠️  Error guardando resumen en Supabase: {e}")
+
+
+# ── Main ────────────────────────────────────────────────────
+
+async def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="LangGraph-Agent Eval Pipeline — guardrails + router + RAGAS"
+    )
+    parser.add_argument(
+        "--guards-only",
+        action="store_true",
+        help="Evaluar solo guardrails (más rápido)",
+    )
+    parser.add_argument(
+        "--rag-only",
+        action="store_true",
+        help="Evaluar solo RAGAS (requiere API keys)",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Output como JSON",
+    )
+    parser.add_argument(
+        "--save-to-supabase",
+        action="store_true",
+        help="Guardar resultados en Supabase",
+    )
+    parser.add_argument(
+        "--queries",
+        type=str,
+        default=None,
+        help="Ruta al archivo de golden queries",
+    )
+    args = parser.parse_args()
+
+    queries = load_golden_queries(args.queries)
+    print(f"📋 Cargadas {len(queries)} golden queries")
+    print()
+
+    start = time.time()
+    guard_results: list[dict] = []
+    router_results: list[dict] = []
+    rag_results: list[dict] = []
+
+    # ── Guardrails ──────────────────────────────────────────
+    if not args.rag_only:
+        print("🔍 Evaluando guardrails...")
+        guard_results = await run_guardrail_evals(queries)
+        print(f"   → {compute_guardrail_summary(guard_results)['passed']}/"
+              f"{compute_guardrail_summary(guard_results)['total']} pasaron")
+        print()
+
+    # ── Router ──────────────────────────────────────────────
+    if not args.rag_only:
+        print("🧭 Evaluando router...")
+        router_results = await run_router_evals(queries)
+        r_summary = compute_router_summary(router_results)
+        if r_summary["total"]:
+            print(f"   → {r_summary['passed']}/{r_summary['total']} pasaron")
+        else:
+            print("   → Sin queries evaluables")
+        print()
+
+    # ── RAG ─────────────────────────────────────────────────
+    if not args.guards_only:
+        if not settings.openrouter_api_key:
+            print("⚠️  OPENROUTER_API_KEY no configurada. Omitiendo RAG eval.")
+            print("   Configurá el .env para habilitar la evaluación RAGAS.\n")
+        else:
+            print("📚 Evaluando RAG (RAGAS)...")
+            rag_results = await run_rag_evals(queries)
+            r_summary = compute_rag_summary(rag_results)
+            if r_summary["total"]:
+                print(f"   → {r_summary['passed']}/{r_summary['total']} "
+                      f"pasaron (faithfulness ≥ 0.7)")
+            else:
+                print("   → Sin queries RAG evaluables")
+            print()
+
+    elapsed = time.time() - start
+
+    # ── Reporte ─────────────────────────────────────────────
+    if args.json:
+        print_json_report(guard_results, router_results, rag_results, elapsed)
+    else:
+        print_full_report(guard_results, router_results, rag_results, elapsed)
+
+    # ── Guardar en Supabase ─────────────────────────────────
+    if args.save_to_supabase:
+        await save_to_supabase(guard_results, router_results, rag_results, elapsed)
+
+
+if __name__ == "__main__":
+    import asyncio
+    asyncio.run(main())

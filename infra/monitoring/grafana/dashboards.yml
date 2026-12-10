@@ -1,0 +1,12 @@
+# Grafana dashboard provisioning — LangGraph-Agent
+apiVersion: 1
+
+providers:
+  - name: "LangGraph-Agent"
+    orgId: 1
+    folder: "LangGraph-Agent"
+    type: file
+    disableDeletion: true
+    editable: true
+    options:
+      path: /etc/grafana/dashboards

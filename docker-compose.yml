@@ -1,0 +1,25 @@
+# MCP Servers — Stack de herramientas para el LangGraph-Agent
+#
+# Uso:
+#   docker compose up -d            # Inicia todos los MCP servers
+#   docker compose logs -f          # Sigue los logs
+#   docker compose down             # Detiene todo
+#
+# Los servidores MCP se comunican vía SSE sobre HTTP.
+# El agente LangGraph se conecta a http://localhost:{puerto}/sse
+
+services:
+
+  # ── Web Search (DuckDuckGo) ────────────────────────────
+  web-search:
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp
+      args:
+        SERVER_MODULE: backend.mcp.servers.web_search
+    container_name: langgraph-agent-web-search
+    ports:
+      - "8100:8000"
+    environment:
+      - MCP_TRANSPORT=sse
+    restart: unless-stopped

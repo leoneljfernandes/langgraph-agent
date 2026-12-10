@@ -14,8 +14,10 @@ from backend.agent.state import AgentState
 
 
 _NODE_LABELS = {
+    "input_guard": "🛡️ Verificando pregunta",
     "router": "🧠 Clasificando pregunta",
     "rag_tool": "📚 Buscando en documentación",
+    "web_search": "🌐 Buscando en la web",
     "gather": "📎 Ensamblando contexto",
     "synthesize": "✍️ Generando respuesta",
     "output_guard": "✅ Verificando respuesta",

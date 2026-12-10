@@ -12,11 +12,20 @@ from langgraph.graph import StateGraph, END
 from langgraph.checkpoint.memory import MemorySaver
 
 from backend.agent.state import AgentState, Route
+from backend.agent.nodes.input_guard import input_guard_node
 from backend.agent.nodes.router import router_node
 from backend.agent.nodes.rag_tool import rag_tool_node
+from backend.agent.nodes.web_search import web_search_node
 from backend.agent.nodes.gather import gather_node
 from backend.agent.nodes.synthesize import synthesize_node
 from backend.agent.nodes.output_guard import output_guard_node
+
+
+def _route_input_guard(state: AgentState) -> str:
+    """Si el input guard bloqueó, terminamos. Si no, vamos al router."""
+    if state.get("guard_blocked", False):
+        return "__end__"
+    return "router"
 
 
 def _route_after_router(state: AgentState) -> list[str]:
@@ -29,9 +38,9 @@ def _route_after_router(state: AgentState) -> list[str]:
     if route == "rag":
         return ["rag_tool"]
     elif route == "web":
-        return ["rag_tool"]  # Placeholder: F3 agrega web_search
+        return ["web_search"]
     elif route == "both":
-        return ["rag_tool"]  # Placeholder: F3 agrega rag_tool + web_search
+        return ["rag_tool", "web_search"]
     return ["rag_tool"]
 
 
@@ -56,27 +65,40 @@ def build_agent() -> StateGraph:
     builder = StateGraph(AgentState)
 
     # ── Nodos ────────────────────────────────────────────────
+    builder.add_node("input_guard", input_guard_node)
     builder.add_node("router", router_node)
     builder.add_node("rag_tool", rag_tool_node)
+    builder.add_node("web_search", web_search_node)
     builder.add_node("gather", gather_node)
     builder.add_node("synthesize", synthesize_node)
     builder.add_node("output_guard", output_guard_node)
 
     # ── Aristas ──────────────────────────────────────────────
-    builder.set_entry_point("router")
+    builder.set_entry_point("input_guard")
 
-    # Router → tools (condicional)
+    # Input guard → router (o END si bloqueó)
+    builder.add_conditional_edges(
+        "input_guard",
+        _route_input_guard,
+        {
+            "router": "router",
+            "__end__": END,
+        },
+    )
+
+    # Router → tools (condicional, puede ir a paralelo)
     builder.add_conditional_edges(
         "router",
         _route_after_router,
         {
             "rag_tool": "rag_tool",
-            # "web_search": "web_search",  # F3
+            "web_search": "web_search",
         },
     )
 
-    # Tools → gather
+    # Tools → gather (ambos confluyen)
     builder.add_edge("rag_tool", "gather")
+    builder.add_edge("web_search", "gather")
 
     # gather → synthesize → output_guard → END
     builder.add_edge("gather", "synthesize")

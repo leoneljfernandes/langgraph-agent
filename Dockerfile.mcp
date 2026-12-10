@@ -1,0 +1,27 @@
+# Dockerfile para MCP servers del LangGraph-Agent
+#
+# Uso:
+#   docker build -f Dockerfile.mcp \
+#     --build-arg SERVER_MODULE=backend.mcp.servers.web_search \
+#     -t langgraph-agent-web-search .
+#
+#   docker run -p 8100:8000 langgraph-agent-web-search
+
+FROM python:3.12-slim
+
+WORKDIR /app
+
+# uv
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
+
+COPY . .
+
+ARG SERVER_MODULE=backend.mcp.servers.web_search
+ENV SERVER_MODULE=${SERVER_MODULE}
+
+EXPOSE 8000
+
+CMD uv run python -m ${SERVER_MODULE} --transport sse --port 8000

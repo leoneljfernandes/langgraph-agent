@@ -1,5 +1,5 @@
 [project]
-name = "doc-agent"
+name = "langgraph-agent"
 version = "0.1.0"
 description = "RAG agent sobre documentación técnica con LangGraph + pgvector"
 authors = [
@@ -7,20 +7,34 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "duckduckgo-search>=8.1.1",
     "fastapi>=0.165.2",
     "httpx>=0.28,<0.29",
     "langchain-core>=1.9.2",
     "langfuse>=5.3.0",
     "langgraph>=1.2.25",
+    "mcp>=2.3.0",
     "openai>=3.65.0",
+    "opentelemetry-api>=1.46.1",
+    "opentelemetry-exporter-otlp-proto-grpc>=1.46.1",
+    "opentelemetry-instrumentation-fastapi>=0.67b1",
+    "opentelemetry-sdk>=1.46.1",
     "python-dotenv>=1.2.4",
     "supabase>=2.0,<3",
     "uvicorn>=0.55.0",
 ]
 
 [project.scripts]
-doc-agent = "backend.cli:main"
+langgraph-agent = "backend.cli:main"
+mcp-server-web-search = "backend.mcp.servers.web_search:main"
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ragas>=0.2.0",
+    "datasets>=3.0.0",
+]

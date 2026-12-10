@@ -224,7 +224,7 @@ async def fetch_page(url: str) -> str:
         resp = await client.get(
             md_url,
             headers={
-                "User-Agent": "Doc-Agent/1.0 (educational RAG project)",
+                "User-Agent": "LangGraph-Agent/1.0 (educational RAG project)",
                 "Accept": "text/markdown, text/html",
             },
         )
@@ -235,7 +235,7 @@ async def fetch_page(url: str) -> str:
             resp = await client.get(
                 url,
                 headers={
-                    "User-Agent": "Doc-Agent/1.0 (educational RAG project)",
+                    "User-Agent": "LangGraph-Agent/1.0 (educational RAG project)",
                 },
             )
             resp.raise_for_status()

@@ -36,6 +36,9 @@ async def ask(question: str, session_id: str | None = None) -> AgentResult:
     initial_state: AgentState = {
         "question": question,
         "session_id": session_id,
+        "guard_blocked": False,
+        "guard_reason": None,
+        "guard_verdict": None,
         "route": None,
         "route_reason": None,
         "retrieved_chunks": [],
@@ -44,6 +47,7 @@ async def ask(question: str, session_id: str | None = None) -> AgentResult:
         "conversation_history": history,
         "response": "",
         "citations": [],
+        "hallucination_warning": None,
         "trace_id": None,
     }
 

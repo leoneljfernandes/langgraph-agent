@@ -1,0 +1,53 @@
+# Alertas Prometheus — LangGraph-Agent
+groups:
+  - name: langgraph-agent
+    interval: 30s
+    rules:
+      # ── Disponibilidad ────────────────────────────────────
+      - alert: AgentDown
+        expr: up{job="langgraph-agent"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "LangGraph-Agent API no responde"
+          description: "El endpoint /metrics del agente no responde desde hace 1 minuto."
+
+      # ── Latencia ──────────────────────────────────────────
+      - alert: HighLatency
+        expr: histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{job="langgraph-agent"}[5m])) by (le)) > 5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Latencia alta en el agente"
+          description: "P95 de latencia > 5s en los últimos 5 minutos."
+
+      # ── Errores ───────────────────────────────────────────
+      - alert: HighErrorRate
+        expr: rate(http_requests_total{job="langgraph-agent",status=~"5.."}[5m]) / rate(http_requests_total{job="langgraph-agent"}[5m]) > 0.05
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Tasa de error alta"
+          description: "Más del 5% de requests devuelven 5xx en los últimos 5 minutos."
+
+      - alert: High4xxRate
+        expr: rate(http_requests_total{job="langgraph-agent",status=~"4.."}[5m]) / rate(http_requests_total{job="langgraph-agent"}[5m]) > 0.20
+        for: 5m
+        labels:
+          severity: info
+        annotations:
+          summary: "Muchos errores 4xx"
+          description: "Más del 20% de requests devuelven 4xx."
+
+      # ── Tráfico anómalo ───────────────────────────────────
+      - alert: NoTraffic
+        expr: rate(http_requests_total{job="langgraph-agent"}[5m]) == 0
+        for: 10m
+        labels:
+          severity: info
+        annotations:
+          summary: "Sin tráfico"
+          description: "No se detectaron requests al agente en los últimos 10 minutos."

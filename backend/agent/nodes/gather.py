@@ -16,9 +16,12 @@ async def gather_node(state: AgentState) -> AgentState:
             source += f" ({r['source_url']})"
         parts.append(f"Fragmento {i}:\n{r['content']}\n\nFuente: {source}")
 
-    # 2. Resultados web (placeholder para F3)
+    # 2. Resultados web (desde MCP web-search)
     for i, r in enumerate(state.get("web_results", []), start=1):
-        parts.append(f"Web {i}:\n{r.get('content', '')}")
+        title = r.get("title", "Sin título")
+        snippet = r.get("snippet", "")
+        url = r.get("url", "")
+        parts.append(f"Web {i}: {title}\n{snippet}\nFuente: {url}")
 
     # 3. Historial de conversación (siempre incluido si existe)
     history = state.get("conversation_history", [])
