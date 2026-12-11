@@ -35,7 +35,7 @@ export interface ChatMessage {
   citations?: Citation[];
   /** true si la respuesta fue bloqueada por el input guard (done con route null) */
   blocked?: boolean;
-  error?: string;
+  error?: { kind: "network" | "server"; message: string };
 }
 
 export interface Session {
