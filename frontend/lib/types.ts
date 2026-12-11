@@ -37,3 +37,17 @@ export interface ChatMessage {
   blocked?: boolean;
   error?: string;
 }
+
+export interface Session {
+  id: string;
+  title: string;
+  updatedAt: number;
+  lastRoute?: Route | null;
+}
+
+/** Paso del grafo mostrado mientras el agente trabaja (node_start / node_end). */
+export interface ProgressItem {
+  node: string;
+  label: string;
+  status: "running" | "done";
+}
