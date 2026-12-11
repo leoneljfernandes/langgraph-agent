@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens — espejo de las variables del archivo de Figma "LangGraph-Agent UI".
+ * Los nombres coinciden con el code syntax de Figma: var(--color-bg-base), var(--radius-md)...
+ * Spacing: la escala de Figma (4, 8, 12, 16, 20, 24, 32, 48) = escala por defecto de Tailwind (p-1 … p-12).
+ * Solo existe modo dark (el plan de Figma permite un modo por colección).
+ */
+@theme {
+  --color-bg-base: #0b0d12;
+  --color-bg-surface: #12151c;
+  --color-bg-elevated: #1a1e28;
+
+  --color-border-default: #262b38;
+  --color-border-strong: #363d4f;
+
+  --color-text-primary: #e8eaf0;
+  --color-text-secondary: #9aa1b2;
+  --color-text-muted: #6b7285;
+
+  --color-accent-primary: #6366f1;
+  --color-accent-on: #ffffff;
+  --color-accent-subtle: #23264d;
+
+  --color-route-rag: #34d399;
+  --color-route-web: #38bdf8;
+  --color-route-both: #a78bfa;
+
+  --color-status-danger: #f87171;
+  --color-status-warning: #fbbf24;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-full: 999px;
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--color-bg-base);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 24px;
+  -webkit-font-smoothing: antialiased;
+}

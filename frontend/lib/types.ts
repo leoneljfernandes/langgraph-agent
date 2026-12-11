@@ -1,0 +1,39 @@
+/** Tipos que reflejan el contrato de backend/main.py y backend/agent/stream.py. */
+
+export type Route = "rag" | "web" | "both";
+
+export interface Citation {
+  index: number;
+  title: string;
+  source_url: string;
+  snippet: string;
+  similarity: number;
+}
+
+/** Eventos SSE de POST /api/ask/stream */
+export type StreamEvent =
+  | { event: "node_start"; data: { node: string; label: string } }
+  | { event: "node_end"; data: { node: string; label: string } }
+  | { event: "token"; data: { text: string } }
+  | {
+      event: "done";
+      data: {
+        response: string;
+        /** null cuando el input guard bloqueó la pregunta */
+        route: Route | null;
+        citations: Citation[];
+        chunks_count: number;
+      };
+    }
+  | { event: "error"; data: { message: string } };
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "agent";
+  content: string;
+  route?: Route | null;
+  citations?: Citation[];
+  /** true si la respuesta fue bloqueada por el input guard (done con route null) */
+  blocked?: boolean;
+  error?: string;
+}
