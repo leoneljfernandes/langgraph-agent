@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from openai import OpenAI
+from langchain_core.callbacks.manager import adispatch_custom_event
+from openai import AsyncOpenAI
 
 from backend.config import settings
 from backend.agent.state import AgentState
@@ -27,8 +28,8 @@ Contexto disponible:
 Pregunta del usuario: {question}"""
 
 
-def _get_client() -> OpenAI:
-    return OpenAI(
+def _get_client() -> AsyncOpenAI:
+    return AsyncOpenAI(
         api_key=settings.openrouter_api_key,
         base_url=settings.openrouter_base_url,
     )
@@ -61,14 +62,26 @@ async def synthesize_node(state: AgentState) -> AgentState:
     )
 
     client = _get_client()
-    resp = client.chat.completions.create(
+    stream = await client.chat.completions.create(
         model=settings.chat_model,
         messages=[{"role": "user", "content": prompt}],
         temperature=0.3,
         max_tokens=2000,
+        stream=True,
     )
 
-    answer = resp.choices[0].message.content or ""
+    parts: list[str] = []
+    async for chunk in stream:
+        if not chunk.choices:
+            continue
+        delta = chunk.choices[0].delta.content or ""
+        if delta:
+            parts.append(delta)
+            # Lo recoge backend/agent/stream.py (on_custom_event) → evento SSE "token".
+            # Fuera de un grafo con callbacks (p. ej. ainvoke sin stream) es un no-op.
+            await adispatch_custom_event("token", {"text": delta})
+
+    answer = "".join(parts)
 
     return {
         **state,

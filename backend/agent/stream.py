@@ -6,11 +6,15 @@ Emite eventos para que el frontend muestre feedback en vivo.
 from __future__ import annotations
 
 import json
+import logging
 from typing import AsyncGenerator
 
 from langgraph.graph import StateGraph
 
 from backend.agent.state import AgentState
+from backend.memory import save_exchange
+
+logger = logging.getLogger(__name__)
 
 
 _NODE_LABELS = {
@@ -55,14 +59,23 @@ async def stream_agent_events(
                     "label": _NODE_LABELS[name],
                 })
 
-                # Guardar estado final cuando termina output_guard
-                if name == "output_guard":
+                # Estado final: termina output_guard, o input_guard si bloqueó
+                # (en ese caso el grafo termina ahí y output_guard nunca corre).
+                if name in ("output_guard", "input_guard"):
                     data = event.get("data", {}) or {}
                     output = data.get("output") or {}
-                    if isinstance(output, dict):
+                    if isinstance(output, dict) and (
+                        name == "output_guard" or output.get("guard_blocked")
+                    ):
                         final_state = output
 
-            # ── Token streaming del LLM ──
+            # ── Tokens emitidos por synthesize (adispatch_custom_event) ──
+            elif kind == "on_custom_event" and name == "token":
+                text = (event.get("data") or {}).get("text", "")
+                if text:
+                    yield _sse("token", {"text": text})
+
+            # ── Token streaming de modelos LangChain (si se usaran) ──
             elif kind == "on_chat_model_stream":
                 chunk = event.get("data", {}).get("chunk", {})
                 if chunk and hasattr(chunk, "content"):
@@ -75,11 +88,30 @@ async def stream_agent_events(
             result = await agent.ainvoke(initial_state, config)
             final_state = result if isinstance(result, dict) else {}
 
+        final_state = final_state or {}
+        response = final_state.get("response", "")
+        route = final_state.get("route", "rag")
+
+        # Igual que ask(): persistir el intercambio para que la sesión tenga memoria.
+        session_id = initial_state.get("session_id")
+        if session_id and response and not final_state.get("guard_blocked"):
+            try:
+                await save_exchange(
+                    session_id,
+                    initial_state["question"],
+                    response,
+                    metadata={"route": route},
+                )
+            except Exception:
+                logger.exception("No se pudo guardar el historial de la sesión")
+
         yield _sse("done", {
-            "response": (final_state or {}).get("response", ""),
-            "route": (final_state or {}).get("route", "rag"),
-            "citations": (final_state or {}).get("citations", []),
-            "chunks_count": len((final_state or {}).get("retrieved_chunks", [])),
+            "response": response,
+            # None cuando el input guard bloqueó la pregunta
+            "route": route,
+            "citations": final_state.get("citations", []),
+            "chunks_count": len(final_state.get("retrieved_chunks", [])),
+            "hallucination_warning": final_state.get("hallucination_warning"),
         })
 
     except Exception as e:
