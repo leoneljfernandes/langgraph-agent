@@ -23,6 +23,8 @@ export type StreamEvent =
         route: Route | null;
         citations: Citation[];
         chunks_count: number;
+        /** Detalle de afirmación no respaldada (output guard), o null */
+        hallucination_warning?: string | null;
       };
     }
   | { event: "error"; data: { message: string } };
@@ -35,6 +37,8 @@ export interface ChatMessage {
   citations?: Citation[];
   /** true si la respuesta fue bloqueada por el input guard (done con route null) */
   blocked?: boolean;
+  /** Detalle de posible alucinación detectada por el output guard */
+  warning?: string | null;
   error?: { kind: "network" | "server"; message: string };
 }
 

@@ -14,3 +14,12 @@ export function relativeTime(ts: number, now = Date.now()) {
 }
 
 export const ROUTE_LABEL = { rag: "RAG", web: "Web", both: "Ambas" } as const;
+
+/**
+ * backend/agent/nodes/output_guard.py agrega al final de `response` una nota genérica
+ * ("---\n⚠️ **Nota:** ...") cuando hay warning. La UI la muestra como banner con el
+ * detalle, así que se quita del texto para no duplicarla.
+ */
+export function stripWarningNote(text: string) {
+  return text.replace(/\n\n---\n⚠️ \*\*Nota:\*\*[\s\S]*$/, "");
+}

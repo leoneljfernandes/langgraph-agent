@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, streamAsk } from "./api";
-import { cleanLabel } from "./format";
+import { cleanLabel, stripWarningNote } from "./format";
 import { loadMessages, loadSessions, saveMessages, saveSessions } from "./sessions";
 import type { ChatMessage, ProgressItem, Route, Session, StreamEvent } from "./types";
 
@@ -95,11 +95,13 @@ export function useChat() {
             break;
           case "done": {
             const blocked = e.data.route == null;
+            const warning = e.data.hallucination_warning ?? null;
             patchAgent(agentId, {
-              content: e.data.response,
+              content: warning ? stripWarningNote(e.data.response) : e.data.response,
               route: e.data.route,
               citations: e.data.citations,
               blocked,
+              warning,
             });
             touchSession(sessionId, question, e.data.route);
             break;

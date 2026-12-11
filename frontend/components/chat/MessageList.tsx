@@ -51,6 +51,7 @@ export function MessageList({ messages, progress, isStreaming, onRetry }: Props)
               {route && <RouteBadge route={route} className="self-start" />}
               {live && <ProgressSteps steps={progress} />}
               <MessageBubble role="agent" content={m.content} thinking={live && !m.content} streaming={live && !!m.content} />
+              {!live && m.warning && <ErrorBanner kind="warning" message={m.warning} />}
               {!live && m.citations && <CitationPanel citations={m.citations} />}
             </div>
           );
