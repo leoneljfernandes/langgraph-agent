@@ -26,24 +26,8 @@ async def rag_tool_node(state: AgentState) -> AgentState:
         match_count=settings.top_k,
     )
 
-    # 3. Armar citas
-    citations = []
-    for i, r in enumerate(results, start=1):
-        source = r.get("title", "Documento")
-        if r.get("source_url"):
-            source += f" ({r['source_url']})"
-        citations.append({
-            "index": i,
-            "title": r.get("title", ""),
-            "source_url": r.get("source_url", ""),
-            "snippet": r["content"][:200],
-            "similarity": r.get("similarity", 0),
-            "kind": "doc",
-        })
-
     # Update parcial: este nodo corre en paralelo con web_search (ruta "both"), y dos
     # nodos de un mismo paso no pueden escribir el mismo canal (p. ej. `question`).
     return {
         "retrieved_chunks": results,
-        "citations": citations,
     }

@@ -64,9 +64,9 @@ flowchart LR
 |---|---|---|
 | `input_guard` | `backend/agent/nodes/input_guard.py` | Clasifica la pregunta (`pass`, `blocked_topic`, `blocked_injection`). Si bloquea, el grafo termina con un mensaje de rechazo |
 | `router` | `nodes/router.py` | Un LLM decide la ruta: `rag` (conceptos y documentación), `web` (información actual) o `both`. Cualquier valor inesperado cae en `rag` |
-| `rag_tool` | `nodes/rag_tool.py` | Embebe la pregunta, busca en pgvector (`match_embeddings`) y arma las citas (`index`, `title`, `source_url`, `snippet`, `similarity`) |
+| `rag_tool` | `nodes/rag_tool.py` | Embebe la pregunta, busca en pgvector (`match_embeddings`); devuelve solo los fragmentos recuperados |
 | `web_search` | `nodes/web_search.py` | Llama a la herramienta `web_search` del servidor MCP (hasta 5 resultados) y parsea título, extracto y URL. El servidor prueba varios motores en cascada (`bing`, `yahoo`, `auto`) y descarta enlaces que no sean absolutos. Solo usa los extractos de cada resultado, no descarga las páginas: una pregunta que necesite un dato puntual (p. ej. un número de versión) puede quedar sin respuesta |
-| `gather` | `nodes/gather.py` | Fusiona fragmentos RAG, resultados web y los últimos 6 mensajes del historial en un único contexto. Numera las fuentes web a continuación de las de RAG y las agrega a las citas (`kind: "web"`, sin puntaje de similitud) |
+| `gather` | `nodes/gather.py` | Fusiona fragmentos RAG, resultados web y los últimos 6 mensajes del historial en un único contexto. Arma todas las citas (`index`, `title`, `source_url`, `snippet`, `similarity`, `kind`): primero las de documentación (`kind: "doc"`, con la sección en el título si el fragmento la tiene) y a continuación las web (`kind: "web"`, sin puntaje de similitud) |
 | `synthesize` | `nodes/synthesize.py` | Genera la respuesta en streaming con reglas estrictas: usar solo el contexto, citar cada afirmación técnica `[N]` y decir explícitamente cuando no hay información. Sin contexto ni historial responde sin llamar al LLM |
 | `output_guard` | `nodes/output_guard.py` | Verifica la respuesta antes de entregarla (ver Guardrails) |
 

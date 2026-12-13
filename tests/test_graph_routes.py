@@ -15,12 +15,16 @@ import pytest
 from backend.agent import ask
 from backend.agent.graph import agent
 from backend.agent.nodes import input_guard, output_guard, rag_tool, router, synthesize, web_search
+from backend.agent.nodes.gather import build_citations
 from backend.agent.state import AgentState, initial_state
 from tests.test_stream import FakeOpenAI, base_state
 
 CHUNKS = [{"id": "c1", "title": "StateGraph docs", "source_url": "https://docs.example/sg",
            "content": "StateGraph es un grafo de estado compartido.", "similarity": 0.9}]
 WEB = "1. LangGraph 0.4\n   Nueva versión estable.\n   https://github.com/langchain-ai/langgraph\n"
+CHUNK = CHUNKS[0]
+WEB_R = {"title": "LangGraph 0.4", "snippet": "Nueva versión estable.",
+         "url": "https://github.com/langchain-ai/langgraph"}
 
 
 class FakeRouterClient:
@@ -86,6 +90,27 @@ def test_web_results_become_numbered_citations(stub_services, monkeypatch):
 def test_web_only_has_citations_starting_at_one(stub_services, monkeypatch):
     out = run("web", monkeypatch)
     assert [c["index"] for c in out["citations"]] == [1]
+
+
+def test_build_citations_numbering():
+    cites = build_citations([CHUNK, CHUNK], [WEB_R, WEB_R])
+    assert [c["index"] for c in cites] == [1, 2, 3, 4]
+    assert [c["kind"] for c in cites] == ["doc", "doc", "web", "web"]
+
+
+def test_rag_tool_writes_only_chunks(stub_services):
+    assert set(asyncio.run(rag_tool.rag_tool_node(base_state())).keys()) == {"retrieved_chunks"}
+
+
+def test_citation_title_includes_section():
+    c = build_citations([CHUNK | {"metadata": {"headings": "Graph API > Nodes"}}], [])[0]
+    assert c["title"] == "StateGraph docs › Graph API > Nodes"
+
+
+@pytest.mark.parametrize("extra", [{}, {"metadata": None}, {"metadata": {}}, {"metadata": {"headings": ""}}])
+def test_citation_title_without_section(extra):
+    # La migración que agrega `metadata` a match_embeddings puede no estar aplicada.
+    assert build_citations([CHUNK | extra], [])[0]["title"] == "StateGraph docs"
 
 
 def test_graph_has_no_checkpointer():
