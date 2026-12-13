@@ -1,0 +1,584 @@
+{
+  "uid": "langgraph-agent-llm-langfuse",
+  "title": "Agente — LLM (LangFuse)",
+  "description": "Costo, tokens y latencia de las llamadas al LLM, desde la API de métricas de LangFuse Cloud.",
+  "tags": [
+    "langgraph-agent"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 41,
+  "version": 1,
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "links": [
+    {
+      "type": "dashboards",
+      "tags": [
+        "langgraph-agent"
+      ],
+      "title": "Dashboards del agente",
+      "asDropdown": false,
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false,
+      "icon": "external link",
+      "tooltip": "",
+      "url": ""
+    }
+  ],
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Costo total (USD)",
+      "description": "Costo de todas las observaciones (llamadas al LLM) en el rango, según LangFuse.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "langfuse"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/public/v2/metrics",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "query",
+                "value": "{\"view\": \"observations\", \"metrics\": [{\"measure\": \"totalCost\", \"aggregation\": \"sum\"}], \"dimensions\": [], \"filters\": [], \"fromTimestamp\": \"${__from:date:iso}\", \"toTimestamp\": \"${__to:date:iso}\"}"
+              }
+            ]
+          },
+          "root_selector": "data",
+          "columns": [
+            {
+              "selector": "sum_totalCost",
+              "text": "Costo",
+              "type": "number"
+            }
+          ],
+          "filters": [],
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "langfuse"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "decimals": 4,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      },
+      "id": 1
+    },
+    {
+      "type": "stat",
+      "title": "Trazas en el rango",
+      "description": "Trazas distintas con observaciones en el rango. La API v2 no tiene vista de trazas: se cuentan los traceId únicos.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "langfuse"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 6,
+        "y": 0
+      },
+      "targets": [
+        {
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/public/v2/metrics",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "query",
+                "value": "{\"view\": \"observations\", \"metrics\": [{\"measure\": \"traceId\", \"aggregation\": \"uniq\"}], \"dimensions\": [], \"filters\": [], \"fromTimestamp\": \"${__from:date:iso}\", \"toTimestamp\": \"${__to:date:iso}\"}"
+              }
+            ]
+          },
+          "root_selector": "data",
+          "columns": [
+            {
+              "selector": "uniq_traceId",
+              "text": "Trazas",
+              "type": "number"
+            }
+          ],
+          "filters": [],
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "langfuse"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      },
+      "id": 2
+    },
+    {
+      "type": "text",
+      "title": "Abrir LangFuse",
+      "description": "Enlace a LangFuse Cloud para ver las trazas completas.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "langfuse"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Las trazas, los prompts y las respuestas completas están en LangFuse.\n\n**[Abrir LangFuse →](https://us.cloud.langfuse.com)**\n\nEl `trace_id` es el mismo que en Tempo y en los logs de Loki."
+      },
+      "id": 3
+    },
+    {
+      "type": "timeseries",
+      "title": "Costo por día y modelo",
+      "description": "Costo diario por modelo (providedModelName).",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "langfuse"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
+      "targets": [
+        {
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/public/v2/metrics",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "query",
+                "value": "{\"view\": \"observations\", \"metrics\": [{\"measure\": \"totalCost\", \"aggregation\": \"sum\"}], \"dimensions\": [{\"field\": \"providedModelName\"}], \"filters\": [], \"timeDimension\": {\"granularity\": \"day\"}, \"fromTimestamp\": \"${__from:date:iso}\", \"toTimestamp\": \"${__to:date:iso}\"}"
+              }
+            ]
+          },
+          "root_selector": "data",
+          "columns": [
+            {
+              "selector": "time_dimension",
+              "text": "Día",
+              "type": "timestamp",
+              "timestampFormat": "2006-01-02"
+            },
+            {
+              "selector": "providedModelName",
+              "text": "Modelo",
+              "type": "string"
+            },
+            {
+              "selector": "sum_totalCost",
+              "text": "Costo",
+              "type": "number"
+            }
+          ],
+          "filters": [],
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "langfuse"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "decimals": 4,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "transformations": [
+        {
+          "id": "prepareTimeSeries",
+          "options": {
+            "format": "multi"
+          }
+        }
+      ],
+      "id": 4
+    },
+    {
+      "type": "timeseries",
+      "title": "Tokens por día",
+      "description": "Tokens de entrada y de salida por día.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "langfuse"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 6
+      },
+      "targets": [
+        {
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/public/v2/metrics",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "query",
+                "value": "{\"view\": \"observations\", \"metrics\": [{\"measure\": \"inputTokens\", \"aggregation\": \"sum\"}, {\"measure\": \"outputTokens\", \"aggregation\": \"sum\"}], \"dimensions\": [], \"filters\": [], \"timeDimension\": {\"granularity\": \"day\"}, \"fromTimestamp\": \"${__from:date:iso}\", \"toTimestamp\": \"${__to:date:iso}\"}"
+              }
+            ]
+          },
+          "root_selector": "data",
+          "columns": [
+            {
+              "selector": "time_dimension",
+              "text": "Día",
+              "type": "timestamp",
+              "timestampFormat": "2006-01-02"
+            },
+            {
+              "selector": "sum_inputTokens",
+              "text": "Entrada",
+              "type": "number"
+            },
+            {
+              "selector": "sum_outputTokens",
+              "text": "Salida",
+              "type": "number"
+            }
+          ],
+          "filters": [],
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "langfuse"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 5
+    },
+    {
+      "type": "table",
+      "title": "Latencia p95 por observación",
+      "description": "Percentil 95 de latencia y cantidad de observaciones, por nombre de observación.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "langfuse"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 14
+      },
+      "targets": [
+        {
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/public/v2/metrics",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "query",
+                "value": "{\"view\": \"observations\", \"metrics\": [{\"measure\": \"latency\", \"aggregation\": \"p95\"}, {\"measure\": \"count\", \"aggregation\": \"count\"}], \"dimensions\": [{\"field\": \"name\"}], \"filters\": [], \"fromTimestamp\": \"${__from:date:iso}\", \"toTimestamp\": \"${__to:date:iso}\"}"
+              }
+            ]
+          },
+          "root_selector": "data",
+          "columns": [
+            {
+              "selector": "name",
+              "text": "Observación",
+              "type": "string"
+            },
+            {
+              "selector": "p95_latency",
+              "text": "Latencia p95",
+              "type": "number"
+            },
+            {
+              "selector": "count_count",
+              "text": "Cantidad",
+              "type": "number"
+            }
+          ],
+          "filters": [],
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "langfuse"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Latencia p95"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Latencia p95",
+            "desc": true
+          }
+        ]
+      },
+      "id": 6
+    },
+    {
+      "type": "table",
+      "title": "Sesiones más caras",
+      "description": "Las 10 sesiones con más costo en el rango. La API exige límite de filas y orden descendente para agrupar por sessionId.",
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "langfuse"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 14
+      },
+      "targets": [
+        {
+          "type": "json",
+          "source": "url",
+          "parser": "backend",
+          "format": "table",
+          "url": "/api/public/v2/metrics",
+          "url_options": {
+            "method": "GET",
+            "data": "",
+            "params": [
+              {
+                "key": "query",
+                "value": "{\"view\": \"observations\", \"metrics\": [{\"measure\": \"totalCost\", \"aggregation\": \"sum\"}], \"dimensions\": [{\"field\": \"sessionId\"}], \"filters\": [], \"orderBy\": [{\"field\": \"sum_totalCost\", \"direction\": \"desc\"}], \"config\": {\"row_limit\": 10}, \"fromTimestamp\": \"${__from:date:iso}\", \"toTimestamp\": \"${__to:date:iso}\"}"
+              }
+            ]
+          },
+          "root_selector": "data",
+          "columns": [
+            {
+              "selector": "sessionId",
+              "text": "Sesión",
+              "type": "string"
+            },
+            {
+              "selector": "sum_totalCost",
+              "text": "Costo",
+              "type": "number"
+            }
+          ],
+          "filters": [],
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "langfuse"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Costo"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 4
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "id": 7
+    }
+  ]
+}
