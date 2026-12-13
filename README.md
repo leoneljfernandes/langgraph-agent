@@ -65,7 +65,7 @@ flowchart LR
 | `input_guard` | `backend/agent/nodes/input_guard.py` | Clasifica la pregunta (`pass`, `blocked_topic`, `blocked_injection`). Si bloquea, el grafo termina con un mensaje de rechazo |
 | `router` | `nodes/router.py` | Un LLM decide la ruta: `rag` (conceptos y documentación), `web` (información actual) o `both`. Cualquier valor inesperado cae en `rag` |
 | `rag_tool` | `nodes/rag_tool.py` | Embebe la pregunta, busca en pgvector (`match_embeddings`); devuelve solo los fragmentos recuperados |
-| `web_search` | `nodes/web_search.py` | Llama a la herramienta `web_search` del servidor MCP (hasta 5 resultados) y parsea título, extracto y URL. El servidor prueba varios motores en cascada (`bing`, `yahoo`, `auto`) y descarta enlaces que no sean absolutos. Solo usa los extractos de cada resultado, no descarga las páginas: una pregunta que necesite un dato puntual (p. ej. un número de versión) puede quedar sin respuesta |
+| `web_search` | `nodes/web_search.py` | Llama a la herramienta `web_search` del servidor MCP (hasta 5 resultados) y recibe salida estructurada (`results`: título, extracto y URL); si la herramienta falla, sigue sin resultados web. El servidor prueba varios motores en cascada (`bing`, `yahoo`, `auto`) y descarta enlaces que no sean absolutos. Solo usa los extractos de cada resultado, no descarga las páginas: una pregunta que necesite un dato puntual (p. ej. un número de versión) puede quedar sin respuesta |
 | `gather` | `nodes/gather.py` | Fusiona fragmentos RAG, resultados web y los últimos 6 mensajes del historial en un único contexto. Arma todas las citas (`index`, `title`, `source_url`, `snippet`, `similarity`, `kind`): primero las de documentación (`kind: "doc"`, con la sección en el título si el fragmento la tiene) y a continuación las web (`kind: "web"`, sin puntaje de similitud) |
 | `synthesize` | `nodes/synthesize.py` | Genera la respuesta en streaming con reglas estrictas: usar solo el contexto, citar cada afirmación técnica `[N]` y decir explícitamente cuando no hay información. Sin contexto ni historial responde sin llamar al LLM |
 | `output_guard` | `nodes/output_guard.py` | Verifica la respuesta antes de entregarla (ver Guardrails) |
@@ -124,7 +124,7 @@ uv run python tests/eval_runner.py --save-to-supabase # guarda en la tabla `eval
 | `tests/test_guardrails.py` | Estructura del golden dataset, citas obligatorias y composición del grafo |
 | `tests/test_graph_routes.py` | El grafo **real** compilado, de punta a punta, en las rutas `rag`, `web` y `both` (incluye las citas web) |
 | `tests/test_stream.py` | Streaming de tokens, persistencia del historial y bloqueos sin reejecutar el grafo |
-| `tests/test_web_search.py` | Cascada de motores de búsqueda y descarte de URLs no absolutas |
+| `tests/test_web_search.py` | Cascada de motores de búsqueda, descarte de URLs no absolutas y contrato estructurado servidor–cliente (`MCPToolError`) |
 | `tests/test_observability.py` | `/metrics`, envío de logs a Loki y tracing desactivado por defecto |
 | `tests/test_eval_thresholds.py` | Que el runner de evals falle la CI bajo los umbrales |
 | `frontend/lib/*.test.ts` | Cliente SSE (chunks partidos, `route: null`, 422, caída de red), formateadores e inferencia de ruta |

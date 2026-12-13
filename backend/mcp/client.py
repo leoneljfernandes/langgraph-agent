@@ -18,6 +18,10 @@ from mcp.client.stdio import stdio_client
 from mcp.client.session import ClientSession
 
 
+class MCPToolError(Exception):
+    """La herramienta MCP no pudo devolver un resultado estructurado."""
+
+
 @dataclass
 class MCPServerDef:
     """Definición de un servidor MCP."""
@@ -119,28 +123,28 @@ class MCPClientManager:
         server_name: str,
         tool_name: str,
         arguments: dict | None = None,
-    ) -> str:
-        """Llama a una herramienta en un servidor MCP y devuelve el resultado."""
+    ) -> dict:
+        """Llama a una herramienta MCP y devuelve su contenido estructurado.
+
+        Lanza MCPToolError si el servidor no está conectado, la llamada falla
+        o la respuesta no trae contenido estructurado.
+        """
         conn = self._connections.get(server_name)
         if conn is None or conn.session is None:
-            return f"Error: Servidor MCP '{server_name}' no conectado."
+            raise MCPToolError(f"Servidor MCP '{server_name}' no conectado.")
 
+        target = f"{server_name}/{tool_name}"
         try:
             result = await conn.session.call_tool(tool_name, arguments or {})
         except Exception as e:
-            return f"Error al llamar a {server_name}/{tool_name}: {e}"
+            raise MCPToolError(f"Error al llamar a {target}: {e}") from e
 
-        # Extraer contenido textual del resultado
-        if hasattr(result, "content") and result.content:
-            parts = []
-            for item in result.content:
-                if hasattr(item, "text") and item.text:
-                    parts.append(item.text)
-                elif hasattr(item, "data"):
-                    parts.append(str(item.data))
-            return "\n".join(parts)
-
-        return str(result)
+        if result.is_error:
+            detail = " ".join(getattr(item, "text", "") for item in result.content)
+            raise MCPToolError(f"{target} devolvió un error: {detail}")
+        if result.structured_content is None:
+            raise MCPToolError(f"{target} respondió sin contenido estructurado.")
+        return result.structured_content
 
     async def list_tools(self, server_name: str) -> list[dict]:
         """Lista las herramientas disponibles en un servidor."""

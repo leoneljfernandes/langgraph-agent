@@ -10,6 +10,7 @@ import logging
 
 from ddgs import DDGS
 from mcp.server import MCPServer
+from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +42,18 @@ def search_web(query: str, max_results: int = 5) -> list[dict]:
     return []
 
 
-@mcp.tool()
-def web_search(query: str, max_results: int = 5) -> str:
+class WebResult(BaseModel):
+    title: str
+    snippet: str
+    url: str
+
+
+class WebSearchResponse(BaseModel):
+    results: list[WebResult]
+
+
+@mcp.tool(structured_output=True)
+def web_search(query: str, max_results: int = 5) -> WebSearchResponse:
     """Search the web for current information.
 
     Args:
@@ -50,20 +61,14 @@ def web_search(query: str, max_results: int = 5) -> str:
         max_results: Maximum number of results to return (1-10).
 
     Returns:
-        Formatted search results with title, snippet, and URL.
+        Search results with title, snippet, and URL (empty list if nothing was found).
     """
-    results = search_web(query, max_results)
-    if not results:
-        return "No se encontraron resultados."
-
-    lines = []
-    for i, r in enumerate(results, start=1):
-        title = r.get("title", "Sin título")
-        snippet = r.get("body", "")
-        url = r.get("href", "")
-        lines.append(f"{i}. {title}\n   {snippet}\n   {url}\n")
-
-    return "\n".join(lines)
+    return WebSearchResponse(
+        results=[
+            WebResult(title=r.get("title") or "Sin título", snippet=r.get("body") or "", url=r["href"])
+            for r in search_web(query, max_results)
+        ]
+    )
 
 
 def main():

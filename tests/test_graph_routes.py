@@ -21,7 +21,6 @@ from tests.test_stream import FakeOpenAI, base_state
 
 CHUNKS = [{"id": "c1", "title": "StateGraph docs", "source_url": "https://docs.example/sg",
            "content": "StateGraph es un grafo de estado compartido.", "similarity": 0.9}]
-WEB = "1. LangGraph 0.4\n   Nueva versión estable.\n   https://github.com/langchain-ai/langgraph\n"
 CHUNK = CHUNKS[0]
 WEB_R = {"title": "LangGraph 0.4", "snippet": "Nueva versión estable.",
          "url": "https://github.com/langchain-ai/langgraph"}
@@ -37,7 +36,7 @@ class FakeRouterClient:
 
 class FakeMCP:
     async def call_tool(self, **kw):
-        return WEB
+        return {"results": [WEB_R]}
 
 
 @pytest.fixture
