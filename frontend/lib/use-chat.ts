@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, streamAsk } from "./api";
 import { cleanLabel, stripWarningNote } from "./format";
-import { loadMessages, loadSessions, saveMessages, saveSessions } from "./sessions";
+import { deleteMessages, loadMessages, loadSessions, saveMessages, saveSessions } from "./sessions";
 import type { ChatMessage, ProgressItem, Route, Session, StreamEvent } from "./types";
 
 const uid = () => crypto.randomUUID();
@@ -115,7 +115,12 @@ export function useChat() {
       try {
         await streamAsk({ question, sessionId, signal: ac.signal, onEvent });
       } catch (err) {
-        if ((err as Error).name !== "AbortError") patchAgent(agentId, { error: toError(err) });
+        if ((err as Error).name === "AbortError") {
+          // Detenida por el usuario: se conserva lo generado hasta ahora
+          patchAgent(agentId, (m) => (m.content ? {} : { content: "_Generación detenida._" }));
+        } else {
+          patchAgent(agentId, { error: toError(err) });
+        }
       } finally {
         setStreaming(false);
         setProgress([]);
@@ -152,6 +157,8 @@ export function useChat() {
     void run(lastUser.content, activeId, agentId);
   }, [activeId, isStreaming, messages, run]);
 
+  const stop = useCallback(() => abortRef.current?.abort(), []);
+
   const newChat = useCallback(() => {
     abortRef.current?.abort();
     setActiveId(null);
@@ -166,5 +173,18 @@ export function useChat() {
     setProgress([]);
   }, []);
 
-  return { sessions, activeId, messages, progress, isStreaming, send, retry, newChat, selectSession };
+  const deleteSession = useCallback(
+    (id: string) => {
+      deleteMessages(id);
+      setSessions((prev) => {
+        const next = prev.filter((s) => s.id !== id);
+        saveSessions(next);
+        return next;
+      });
+      if (id === activeId) newChat();
+    },
+    [activeId, newChat],
+  );
+
+  return { sessions, activeId, messages, progress, isStreaming, send, retry, stop, newChat, selectSession, deleteSession };
 }

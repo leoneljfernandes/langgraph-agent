@@ -7,9 +7,10 @@ interface Props {
   activeId: string | null;
   onSelect: (id: string) => void;
   onNew: () => void;
+  onDelete: (id: string) => void;
 }
 
-export function Sidebar({ sessions, activeId, onSelect, onNew }: Props) {
+export function Sidebar({ sessions, activeId, onSelect, onNew, onDelete }: Props) {
   return (
     <aside className="flex h-full w-full flex-col gap-3 border-r border-border-default bg-bg-surface px-3 py-4">
       <div className="flex items-center gap-2">
@@ -27,7 +28,7 @@ export function Sidebar({ sessions, activeId, onSelect, onNew }: Props) {
       <p className="text-xs font-medium text-text-muted">Recientes</p>
       <nav aria-label="Historial" className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
         {sessions.map((s) => (
-          <SessionItem key={s.id} session={s} active={s.id === activeId} onSelect={() => onSelect(s.id)} />
+          <SessionItem key={s.id} session={s} active={s.id === activeId} onSelect={() => onSelect(s.id)} onDelete={() => onDelete(s.id)} />
         ))}
       </nav>
     </aside>

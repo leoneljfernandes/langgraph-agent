@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { QUESTION_MAX, QUESTION_MIN } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -12,9 +12,11 @@ interface Props {
   /** Texto externo (p. ej. sugerencia elegida) para precargar el textarea. */
   draft?: string;
   onDraftConsumed?: () => void;
+  /** Si se define y hay una respuesta en curso, el botón pasa a "Detener". */
+  onStop?: () => void;
 }
 
-export function ChatInput({ onSend, disabled, draft, onDraftConsumed }: Props) {
+export function ChatInput({ onSend, disabled, draft, onDraftConsumed, onStop }: Props) {
   const [value, setValue] = useState("");
   const ref = useRef<HTMLTextAreaElement>(null);
   const trimmed = value.trim();
@@ -48,7 +50,7 @@ export function ChatInput({ onSend, disabled, draft, onDraftConsumed }: Props) {
       <div
         className={cn(
           "flex items-end gap-3 rounded-lg border border-border-strong bg-bg-surface p-3 transition-colors focus-within:border-accent-primary",
-          disabled && "opacity-60",
+          disabled && "[&>textarea]:opacity-60",
         )}
       >
         <textarea
@@ -68,18 +70,29 @@ export function ChatInput({ onSend, disabled, draft, onDraftConsumed }: Props) {
           }}
           className="max-h-36 min-w-0 flex-1 resize-none bg-transparent leading-6 text-text-primary outline-none placeholder:text-text-muted"
         />
-        <button
-          type="button"
-          onClick={submit}
-          disabled={!canSend}
-          aria-label="Enviar"
-          className={cn(
-            "flex size-9 shrink-0 items-center justify-center rounded-full transition-colors",
-            canSend ? "bg-accent-primary text-accent-on hover:opacity-90" : "bg-bg-elevated text-text-muted",
-          )}
-        >
-          <ArrowUp className="size-[18px]" aria-hidden />
-        </button>
+        {disabled && onStop ? (
+          <button
+            type="button"
+            onClick={onStop}
+            aria-label="Detener generación"
+            className="flex size-9 shrink-0 items-center justify-center rounded-full bg-bg-elevated text-text-primary transition-colors hover:bg-border-strong"
+          >
+            <Square className="size-3.5 fill-current" aria-hidden />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={submit}
+            disabled={!canSend}
+            aria-label="Enviar"
+            className={cn(
+              "flex size-9 shrink-0 items-center justify-center rounded-full transition-colors",
+              canSend ? "bg-accent-primary text-accent-on hover:opacity-90" : "bg-bg-elevated text-text-muted",
+            )}
+          >
+            <ArrowUp className="size-[18px]" aria-hidden />
+          </button>
+        )}
       </div>
       <p className={cn("text-xs font-medium", tooShort ? "text-status-warning" : "text-text-muted")}>
         {tooShort

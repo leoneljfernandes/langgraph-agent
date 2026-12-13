@@ -25,3 +25,10 @@ export const loadSessions = () => read<Session[]>(INDEX_KEY, []).sort((a, b) => 
 export const saveSessions = (s: Session[]) => write(INDEX_KEY, s);
 export const loadMessages = (id: string) => read<ChatMessage[]>(msgKey(id), []);
 export const saveMessages = (id: string, m: ChatMessage[]) => write(msgKey(id), m);
+export function deleteMessages(id: string) {
+  try {
+    localStorage.removeItem(msgKey(id));
+  } catch {
+    /* ignorar */
+  }
+}

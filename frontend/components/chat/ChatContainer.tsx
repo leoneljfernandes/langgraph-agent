@@ -31,6 +31,7 @@ export function ChatContainer() {
         chat.selectSession(id);
         setDrawerOpen(false);
       }}
+      onDelete={chat.deleteSession}
       onNew={() => {
         chat.newChat();
         setDrawerOpen(false);
@@ -84,7 +85,7 @@ export function ChatContainer() {
         )}
 
         <div className="mx-auto w-full max-w-[760px] px-4 py-3 sm:px-6 sm:py-4">
-          <ChatInput onSend={chat.send} disabled={chat.isStreaming} draft={draft} onDraftConsumed={clearDraft} />
+          <ChatInput onSend={chat.send} onStop={chat.stop} disabled={chat.isStreaming} draft={draft} onDraftConsumed={clearDraft} />
         </div>
       </main>
     </div>
