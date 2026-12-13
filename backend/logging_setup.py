@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import queue
+import threading
 import time
 from datetime import datetime, timezone
 from logging.handlers import QueueHandler, QueueListener
@@ -22,6 +23,11 @@ from opentelemetry import trace
 
 JOB = os.getenv("OTEL_SERVICE_NAME", "langgraph-agent")
 _listener: QueueListener | None = None
+_queue_handler: QueueHandler | None = None
+# Marca el hilo que está enviando a Loki
+_pushing = threading.local()
+
+_UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
 
 # Únicos `extra` que pasan a la línea JSON
 _EXTRA_FIELDS = ("route", "node", "duration_ms", "session_id")
@@ -35,6 +41,10 @@ class TraceContextFilter(logging.Filter):
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
+        # Lo que se loguea mientras se envía a Loki (httpx registra cada POST) no
+        # vuelve a la cola: generaría otro POST, y así sin fin
+        if getattr(_pushing, "active", False):
+            return False
         context = trace.get_current_span().get_span_context()
         valid = context.is_valid
         record.trace_id = format(context.trace_id, "032x") if valid else ""
@@ -77,14 +87,17 @@ class LokiPushHandler(logging.Handler):
                     "values": [[str(time.time_ns()), self.format(record)]],
                 }]
             }
+            _pushing.active = True
             self._client.post(self._endpoint, json=payload)
         except Exception:
             pass  # el logging nunca debe tumbar la app
+        finally:
+            _pushing.active = False
 
 
 def init_logging() -> None:
     """Conecta los loggers a Loki si hay LOKI_URL. Idempotente."""
-    global _listener
+    global _listener, _queue_handler
     url = os.getenv("LOKI_URL", "")
     if not url or _listener is not None:
         return
@@ -95,19 +108,23 @@ def init_logging() -> None:
     _listener = QueueListener(q, handler)
     _listener.start()
 
-    qh = QueueHandler(q)
+    qh = _queue_handler = QueueHandler(q)
     qh.addFilter(TraceContextFilter())
     root = logging.getLogger()
     root.setLevel(logging.INFO)
     root.addHandler(qh)
-    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+    for name in _UVICORN_LOGGERS:
         lg = logging.getLogger(name)
         if not lg.propagate:  # uvicorn.access no propaga al root por defecto
             lg.addHandler(qh)
 
 
 def shutdown_logging() -> None:
-    global _listener
+    global _listener, _queue_handler
+    if _queue_handler is not None:
+        for name in ("", *_UVICORN_LOGGERS):
+            logging.getLogger(name).removeHandler(_queue_handler)
+        _queue_handler = None
     if _listener is not None:
         _listener.stop()
         _listener = None

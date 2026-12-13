@@ -7,12 +7,14 @@ import importlib
 import json
 import logging
 import os
+import time
 from types import SimpleNamespace
 
 for _k in ("SUPABASE_URL", "SUPABASE_SERVICE_KEY", "OPENROUTER_API_KEY"):
     os.environ.setdefault(_k, "dummy")
 
 import anyio  # noqa: E402
+import httpx  # noqa: E402
 import pytest  # noqa: E402
 from langgraph.graph import END, StateGraph  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -485,3 +487,58 @@ def test_ask_response_includes_trace_id(monkeypatch):
     monkeypatch.setattr(main, "agent_ask", fake_ask)
     response = TestClient(main.app).post("/api/ask", json={"question": "¿Qué es StateGraph?"})
     assert response.json()["trace_id"] == "a" * 32
+
+
+@pytest.fixture
+def loki_transport(monkeypatch, caplog):
+    """Cliente httpx real con transporte simulado: así httpx loguea cada request.
+
+    Devuelve los requests recibidos (los de Loki y los del resto de la app).
+    """
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(204)
+
+    original = httpx.Client.__init__
+    monkeypatch.setattr(
+        httpx.Client,
+        "__init__",
+        lambda self, **kw: original(self, **kw, transport=httpx.MockTransport(respond)),
+    )
+    monkeypatch.setenv("LOKI_URL", "http://loki:3100")
+    # langfuse deja `httpx` en WARNING al importarse; el envío no puede depender de eso
+    caplog.set_level(logging.INFO, logger="httpx")
+    yield requests
+    logging_setup.shutdown_logging()
+
+
+def test_one_log_line_makes_a_single_push(loki_transport):
+    logging_setup.init_logging()
+    logging.getLogger("app").info("uno")
+    time.sleep(0.2)  # margen para que un bucle de realimentación se manifieste
+    logging_setup.shutdown_logging()
+
+    assert len(loki_transport) == 1
+
+
+def test_httpx_logs_from_the_app_still_reach_loki(loki_transport):
+    logging_setup.init_logging()
+    with httpx.Client() as client:
+        client.get("http://otro-servicio/x")
+    time.sleep(0.2)
+    logging_setup.shutdown_logging()
+
+    pushes = [json.loads(r.content) for r in loki_transport if r.url.host == "loki"]
+    [line] = lines(pushes, "httpx")
+    assert "http://otro-servicio/x" in line["msg"]
+
+
+def test_shutdown_logging_removes_queue_handler(loki_transport):
+    loggers = [logging.getLogger(n) for n in ("", "uvicorn", "uvicorn.error", "uvicorn.access")]
+    before = [list(lg.handlers) for lg in loggers]
+    logging_setup.init_logging()
+    logging_setup.shutdown_logging()
+
+    assert [lg.handlers for lg in loggers] == before
