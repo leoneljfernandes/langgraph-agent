@@ -5,15 +5,29 @@ Las variables de entorno se cargan desde .env o el entorno del deploy.
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from dotenv import load_dotenv
 
 # Carga .env de la raíz del repo para todos los entrypoints (serve, ingest, ask, evals).
 # No pisa variables que ya estén definidas en el entorno.
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+
+logger = logging.getLogger(__name__)
+
+
+def _output_guard_mode() -> Literal["annotate", "verify"]:
+    """Lee OUTPUT_GUARD_MODE; un valor inválido cae a "annotate" con un warning."""
+    raw = os.getenv("OUTPUT_GUARD_MODE", "")
+    mode = raw.strip().lower() or "annotate"
+    if mode in ("annotate", "verify"):
+        return mode
+    logger.warning("OUTPUT_GUARD_MODE=%r no es válido; se usa 'annotate'", raw)
+    return "annotate"
 
 
 @dataclass
@@ -56,6 +70,13 @@ class Settings:
         default_factory=lambda: os.getenv("LANGFUSE_BASE_URL")
         or os.getenv("LANGFUSE_HOST")
         or "https://cloud.langfuse.com"
+    )
+
+    # ── Guardrails ────────────────────────────────────────────
+    # "annotate": los tokens salen en vivo y la advertencia se agrega al final.
+    # "verify": el stream no manda tokens; la respuesta llega entera y ya revisada.
+    output_guard_mode: Literal["annotate", "verify"] = field(
+        default_factory=_output_guard_mode
     )
 
     # ── RAG ───────────────────────────────────────────────────

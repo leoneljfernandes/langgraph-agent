@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from types import SimpleNamespace
 
+import pytest
 from langgraph.graph import END, StateGraph
 
 from backend.agent import stream as stream_mod
+from backend.agent.nodes import output_guard as guard_mod
 from backend.agent.nodes import synthesize as synth_mod
 from backend.agent.state import AgentState, initial_state
+from backend.config import Settings, settings
 
 
 def parse(raw: list[str]) -> list[tuple[str, dict]]:
@@ -246,3 +250,102 @@ def test_consumer_cancellation_cancels_graph(monkeypatch):
         return flags["cancelled"]
 
     assert asyncio.run(go()) is True and saved == []
+
+
+# ── Output guard: modo verificado ────────────────────────────
+
+
+def test_verify_mode_emits_no_tokens(monkeypatch):
+    monkeypatch.setattr(settings, "output_guard_mode", "verify")
+    monkeypatch.setattr(synth_mod, "_get_client", lambda: FakeOpenAI(["Hola ", "mundo"]))
+    _capture_saves(monkeypatch)
+    events = run_stream(build_graph(), base_state())
+
+    assert not [e for e in events if e[0] == "token"]
+    assert events[-1][0] == "done" and events[-1][1]["response"] == "Hola mundo"
+    # El progreso se sigue informando
+    for kind in ("node_start", "node_end"):
+        assert [d["node"] for e, d in events if e == kind] == ["input_guard", "synthesize", "output_guard"]
+
+
+def test_verify_mode_done_carries_warning_note(monkeypatch):
+    monkeypatch.setattr(settings, "output_guard_mode", "verify")
+    monkeypatch.setattr(synth_mod, "_get_client", lambda: FakeOpenAI(["texto dudoso"]))
+    _capture_saves(monkeypatch)
+
+    async def fake_check(response, context):
+        return "algo dudoso"
+
+    monkeypatch.setattr(guard_mod, "check_hallucination", fake_check)
+    g = StateGraph(AgentState)
+    g.add_node("synthesize", synth_mod.synthesize_node)
+    g.add_node("output_guard", guard_mod.output_guard_node)
+    g.set_entry_point("synthesize")
+    g.add_edge("synthesize", "output_guard")
+    g.add_edge("output_guard", END)
+    events = run_stream(g.compile(), base_state())
+
+    assert not [e for e in events if e[0] == "token"]
+    done = events[-1][1]
+    assert done["response"].startswith("texto dudoso") and "**Nota:**" in done["response"]
+    assert done["hallucination_warning"] == "algo dudoso"
+
+
+class ChatModelStreamGraph:
+    """Grafo falso: emite tokens como lo haría un modelo de LangChain."""
+
+    async def astream_events(self, state, config=None, version="v2"):
+        yield {
+            "event": "on_chat_model_stream",
+            "name": "model",
+            "parent_ids": ["root"],
+            "data": {"chunk": SimpleNamespace(content="sin verificar")},
+        }
+        yield {
+            "event": "on_chain_end",
+            "name": "LangGraph",
+            "parent_ids": [],
+            "data": {"output": {**state, "response": "final"}},
+        }
+
+
+def test_verify_mode_withholds_chat_model_stream(monkeypatch):
+    monkeypatch.setattr(settings, "output_guard_mode", "verify")
+    _capture_saves(monkeypatch)
+    events = run_stream(ChatModelStreamGraph(), base_state())
+
+    assert [e for e, _ in events] == ["done"]
+
+
+def test_annotate_mode_streams_tokens(monkeypatch):
+    monkeypatch.setattr(settings, "output_guard_mode", "annotate")
+    monkeypatch.setattr(synth_mod, "_get_client", lambda: FakeOpenAI(["Hola ", "mundo"]))
+    _capture_saves(monkeypatch)
+    events = run_stream(build_graph(), base_state())
+
+    names = [(e, d.get("node")) for e, d in events]
+    tokens = [i for i, (e, _) in enumerate(names) if e == "token"]
+    assert len(tokens) == 2
+    assert max(tokens) < names.index(("node_end", "output_guard"))
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected", "warns"),
+    [
+        (None, "annotate", False),
+        ("", "annotate", False),
+        ("annotate", "annotate", False),
+        ("verify", "verify", False),
+        (" Verify ", "verify", False),
+        ("strict", "annotate", True),
+    ],
+)
+def test_output_guard_mode_from_env(monkeypatch, caplog, raw, expected, warns):
+    if raw is None:
+        monkeypatch.delenv("OUTPUT_GUARD_MODE", raising=False)
+    else:
+        monkeypatch.setenv("OUTPUT_GUARD_MODE", raw)
+
+    with caplog.at_level(logging.WARNING, logger="backend.config"):
+        assert Settings().output_guard_mode == expected
+    assert bool(caplog.records) is warns

@@ -23,6 +23,7 @@ from backend.agent.instrumentation import (
     set_run_output,
 )
 from backend.agent.state import AgentState
+from backend.config import settings
 from backend.memory import save_exchange
 from backend.metrics import record_agent_run
 
@@ -83,10 +84,14 @@ async def _run_graph(
     Todo corre dentro del span raíz `agent.run`. La tarea copia el contexto al
     crearse, así que el span cuelga del request HTTP que la lanzó. Una
     excepción que sale del `with` la registra el propio span (status ERROR).
+
+    Con `output_guard_mode="verify"` no se encolan eventos `token`: el texto sin
+    revisar no sale del backend y la respuesta viaja completa en `done`.
     """
     final_state: AgentState | None = None
     span = None
     started = time.perf_counter()
+    stream_tokens = settings.output_guard_mode != "verify"
     try:
         # Dentro del try: si abrir el span falla, la cola igual se cierra.
         with agent_run_span(
@@ -120,13 +125,13 @@ async def _run_graph(
                     }))
 
                 # ── Tokens emitidos por synthesize (adispatch_custom_event) ──
-                elif kind == "on_custom_event" and name == "token":
+                elif stream_tokens and kind == "on_custom_event" and name == "token":
                     text = (event.get("data") or {}).get("text", "")
                     if text:
                         queue.put_nowait(_sse("token", {"text": text}))
 
                 # ── Token streaming de modelos LangChain (si se usaran) ──
-                elif kind == "on_chat_model_stream":
+                elif stream_tokens and kind == "on_chat_model_stream":
                     chunk = (event.get("data") or {}).get("chunk", {})
                     if chunk and hasattr(chunk, "content"):
                         content = chunk.content or ""
