@@ -182,12 +182,12 @@ uv sync                              # backend (incluye pytest y ragas)
 
 ### 3. Base de datos (Supabase)
 
-Elegí **una** opción. En ambas se aplican las dos migraciones de `supabase/migrations/` (extensión `vector`, tablas `documents`, `embeddings`, `conversations` y `evals`, función `match_embeddings` y permisos para `service_role`).
+Elegí **una** opción. En ambas se aplican las tres migraciones de `supabase/migrations/` (extensión `vector`, tablas `documents`, `embeddings`, `conversations` y `evals`, funciones `match_embeddings` y `replace_document`, y permisos para `service_role`).
 
 **A. Proyecto en la nube**
 
 1. Creá un proyecto en [supabase.com](https://supabase.com).
-2. En **SQL Editor**, ejecutá en orden el contenido de `20250101000001_initial_schema.sql` (también lo imprime `uv run langgraph-agent schema`) y luego `20250101000002_permissions.sql`.
+2. En **SQL Editor**, ejecutá en orden el contenido de `20250101000001_initial_schema.sql`, `20250101000002_permissions.sql` y `20261213000001_idempotent_ingest_hnsw.sql` (`uv run langgraph-agent schema` imprime los tres en orden).
 3. En **Project Settings → API** copiá la *Project URL* y la clave **service_role** (secreta).
 
 **B. Supabase local** (requiere Docker)
@@ -213,7 +213,9 @@ Completá como mínimo `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` (la **service_role
 uv run langgraph-agent ingest
 ```
 
-Descarga las páginas de LangGraph, LangChain y MCP, las divide en fragmentos, genera los embeddings (consume créditos de OpenRouter) y los guarda en pgvector. Al final imprime el total de *chunks* insertados. **Sin este paso el agente responde "No encontré información…"** a casi todo.
+Descarga las páginas de LangGraph, LangChain y MCP, las divide en fragmentos, genera los embeddings (consume créditos de OpenRouter) y los guarda en pgvector. Al final imprime el total de *chunks* guardados. **Sin este paso el agente responde "No encontré información…"** a casi todo.
+
+Se puede volver a correr sin duplicar datos: las páginas sin cambios se saltean. Con `--force` se regeneran los embeddings igual (por ejemplo, después de cambiar el modelo o los parámetros de *chunking*).
 
 ### 6. Levantar el backend
 

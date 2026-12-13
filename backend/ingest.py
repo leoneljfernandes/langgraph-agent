@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import httpx
 from html.parser import HTMLParser
@@ -9,7 +10,7 @@ from html.parser import HTMLParser
 from backend.chunking import split_code_segments, split_markdown
 from backend.config import settings
 from backend.embeddings import embed_batch
-from backend.supabase_client import upsert_document, upsert_chunks
+from backend.supabase_client import get_document_hash, replace_document
 
 
 # ── Fuentes de documentación ─────────────────────────────────
@@ -138,7 +139,7 @@ def clean_text(text: str) -> str:
     return "\n".join(cleaned).strip("\n").rstrip()
 
 
-# ── Download + chunk + embed + upsert ───────────────────────
+# ── Download + chunk + embed + replace ──────────────────────
 
 def _is_markdown(resp: httpx.Response) -> bool:
     return "markdown" in resp.headers.get("content-type", "")
@@ -163,8 +164,11 @@ async def fetch_page(url: str) -> str:
         return clean_text(text)
 
 
-async def ingest_source(source: dict) -> int:
-    """Ingiere una fuente de documentación: todas sus páginas."""
+async def ingest_source(source: dict, *, force: bool = False) -> int:
+    """Ingiere una fuente de documentación: todas sus páginas.
+
+    Las páginas cuyo contenido no cambió se saltean, salvo con `force`.
+    """
     total_chunks = 0
 
     for page_url in source["pages"]:
@@ -177,6 +181,11 @@ async def ingest_source(source: dict) -> int:
 
         if not raw_text or len(raw_text) < 50:
             print(f"    ⚠ página vacía o muy corta, salteando")
+            continue
+
+        content_hash = hashlib.sha256(raw_text.encode()).hexdigest()
+        if not force and content_hash == await get_document_hash(page_url):
+            print("    = sin cambios, salteando")
             continue
 
         chunks = split_markdown(
@@ -193,25 +202,32 @@ async def ingest_source(source: dict) -> int:
         contents = [c.content for c in chunks]
         embeddings = await embed_batch(contents)
 
-        doc_id = await upsert_document(
+        metadata = {"source_id": source["id"], "page_url": page_url}
+        await replace_document(
             title=source["title"],
             source_url=page_url,
             source_type=source["source_type"],
-            metadata={"source_id": source["id"], "page_url": page_url},
+            metadata=metadata,
+            content_hash=content_hash,
+            chunks=[
+                {
+                    "chunk_index": i,
+                    "content": chunk.content,
+                    "embedding": embedding,
+                    "metadata": {**metadata, "headings": chunk.headings},
+                }
+                for i, (chunk, embedding) in enumerate(
+                    zip(chunks, embeddings, strict=True)
+                )
+            ],
         )
-
-        chunk_records = [
-            {"content": c, "metadata": {"source_id": source["id"], "page_url": page_url}}
-            for c in contents
-        ]
-        await upsert_chunks(doc_id, chunk_records, embeddings)
         total_chunks += len(chunks)
         print(f"    ✅ {len(chunks)} chunks guardados")
 
     return total_chunks
 
 
-async def ingest_all():
+async def ingest_all(force: bool = False):
     """Ingiere todas las fuentes de documentación."""
     total = 0
     for source in DOC_SOURCES:
@@ -219,12 +235,12 @@ async def ingest_all():
         print(f"Ingiriendo: {source['title']}")
         print(f"{'='*60}")
         try:
-            n = await ingest_source(source)
+            n = await ingest_source(source, force=force)
             total += n
             print(f"  ✔ {source['id']}: {n} chunks")
         except Exception as e:
             print(f"  ✗ Error en {source['id']}: {e}")
 
     print(f"\n{'='*60}")
-    print(f"Ingestión completa: {total} chunks insertados en total.")
+    print(f"Ingestión completa: {total} chunks guardados en total.")
     print(f"{'='*60}")

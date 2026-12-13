@@ -3,7 +3,8 @@
 Uso:
     uv run langgraph-agent serve         # Inicia el servidor FastAPI
     uv run langgraph-agent ingest         # Corre el pipeline de ingestión
-    uv run langgraph-agent schema         # Imprime el schema SQL de Supabase
+    uv run langgraph-agent ingest --force  # Re-embebe aunque no haya cambios
+    uv run langgraph-agent schema         # Imprime las migraciones SQL de Supabase
     uv run langgraph-agent ask            # Modo interactivo de preguntas
 """
 
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import sys
 import os
+from pathlib import Path
 
 
 def main():
@@ -19,7 +21,7 @@ def main():
     if args[0] == "serve":
         _serve()
     elif args[0] == "ingest":
-        _ingest()
+        _ingest(force="--force" in args[1:])
     elif args[0] == "schema":
         _schema()
     elif args[0] == "ask":
@@ -35,16 +37,16 @@ def _serve():
     uvicorn.run("backend.main:app", host="0.0.0.0", port=8000, reload=True)
 
 
-def _ingest():
+def _ingest(force: bool = False):
     import asyncio
     from backend.ingest import ingest_all
-    asyncio.run(ingest_all())
+    asyncio.run(ingest_all(force=force))
 
 
 def _schema():
-    schema_path = "supabase/migrations/20250101000001_initial_schema.sql"
-    with open(schema_path) as f:
-        print(f.read())
+    migrations = Path(__file__).resolve().parent.parent / "supabase" / "migrations"
+    for path in sorted(migrations.glob("*.sql")):
+        print(path.read_text())
 
 
 def _ask():

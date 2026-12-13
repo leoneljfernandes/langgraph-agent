@@ -33,41 +33,43 @@ async def match_embeddings(
     return resp.data if resp.data else []
 
 
-async def upsert_document(
-    title: str, source_url: str, source_type: str, metadata: dict | None = None
-) -> str:
-    """Crea un documento y devuelve su ID."""
+async def get_document_hash(source_url: str) -> str | None:
+    """Devuelve el hash del contenido ya ingerido para esa URL, si existe."""
     supabase = get_supabase()
     resp = (
         supabase.table("documents")
-        .insert(
-            {
-                "title": title,
-                "source_url": source_url,
-                "source_type": source_type,
-                "metadata": metadata or {},
-            }
-        )
+        .select("content_hash")
+        .eq("source_url", source_url)
+        .limit(1)
         .execute()
     )
-    return resp.data[0]["id"]
+    return resp.data[0]["content_hash"] if resp.data else None
 
 
-async def upsert_chunks(
-    document_id: str,
+async def replace_document(
+    *,
+    title: str,
+    source_url: str,
+    source_type: str,
+    metadata: dict,
+    content_hash: str,
     chunks: list[dict],
-    embeddings: list[list[float]],
-) -> None:
-    """Inserta chunks con sus embeddings."""
+) -> str:
+    """Crea o actualiza un documento y reemplaza sus chunks en una transacción.
+
+    Cada chunk es {"chunk_index", "content", "embedding", "metadata"}.
+    Devuelve el id del documento.
+    """
     supabase = get_supabase()
-    rows = [
+    resp = supabase.rpc(
+        "replace_document",
         {
-            "document_id": document_id,
-            "chunk_index": i,
-            "content": c["content"],
-            "embedding": emb,
-            "metadata": c.get("metadata", {}),
-        }
-        for i, (c, emb) in enumerate(zip(chunks, embeddings, strict=False))
-    ]
-    supabase.table("embeddings").insert(rows).execute()
+            "p_title": title,
+            "p_source_url": source_url,
+            "p_source_type": source_type,
+            "p_metadata": metadata,
+            "p_content_hash": content_hash,
+            "p_chunks": chunks,
+        },
+    ).execute()
+    return resp.data
