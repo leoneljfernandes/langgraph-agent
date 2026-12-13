@@ -28,6 +28,7 @@ Eventos SSE: `node_start`, `node_end`, `token`, `done`, `error`. Casos a tener e
 
 - Pregunta bloqueada por el input guard → llega como `done` con `route: null` (se muestra como banner de guardrail).
 - `done.hallucination_warning` → banner de advertencia bajo la respuesta.
+- `citations[].kind` es `"doc"` (RAG, con `similarity`) o `"web"` (sin `similarity`; la tarjeta muestra la etiqueta Web).
 - La pregunta debe tener entre 10 y 2000 caracteres (el backend responde 422 si no).
 
 ## Sesiones
@@ -37,4 +38,4 @@ que guarda y recupera el contexto de la conversación en Supabase.
 
 ## Scripts
 
-`npm run dev` · `npm run build` · `npm run lint` · `npx tsc --noEmit`
+`npm run dev` · `npm run build` · `npm run lint` · `npx tsc --noEmit` · `npm test` (vitest)

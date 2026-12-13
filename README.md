@@ -6,7 +6,7 @@ Asistente conversacional que **responde preguntas sobre documentación técnica*
 
 Para cada pregunta decide si necesita buscar en la documentación indexada (RAG), en la web (información reciente) o en ambas, y genera una respuesta en español con citas numeradas `[1]`, `[2]`… enlazadas a su fuente. Rechaza preguntas fuera de tema e intentos de *prompt injection*, avisa cuando la respuesta puede no estar respaldada por las fuentes, y recuerda el contexto de cada sesión de chat.
 
-Incluye una interfaz web de chat con respuesta en streaming, progreso del agente en vivo y panel de fuentes.
+Incluye una interfaz web de chat con respuesta en streaming, progreso del agente en vivo, panel de fuentes (documentación y web), botón para detener la generación e historial de conversaciones que se puede borrar.
 
 ---
 
@@ -117,7 +117,19 @@ uv run python tests/eval_runner.py --save-to-supabase # guarda en la tabla `eval
 
 `rag-002` (*¿Cómo se usa pgvector con LangChain?*) puntúa 0: ningún fragmento supera el umbral de similitud porque el corpus ingerido (LangGraph, LangChain y MCP) no incluye documentación de pgvector. Para cubrirla hay que agregar esas páginas a `DOC_SOURCES` en `backend/ingest.py`. Al ser 1 de 4 consultas, la faithfulness promedio queda a solo 0,05 del umbral de CI (0,7).
 
-**Tests unitarios** (sin API keys, el LLM y Supabase están simulados): `tests/test_guardrails.py` (estructura del dataset, citas y grafo) y `tests/test_stream.py` (streaming de tokens, persistencia del historial y bloqueos). Se corren con `uv run pytest`.
+**Tests automáticos** (sin API keys: el LLM, Supabase y la red están simulados):
+
+| Archivo | Qué cubre |
+|---|---|
+| `tests/test_guardrails.py` | Estructura del golden dataset, citas obligatorias y composición del grafo |
+| `tests/test_graph_routes.py` | El grafo **real** compilado, de punta a punta, en las rutas `rag`, `web` y `both` (incluye las citas web) |
+| `tests/test_stream.py` | Streaming de tokens, persistencia del historial y bloqueos sin reejecutar el grafo |
+| `tests/test_web_search.py` | Cascada de motores de búsqueda y descarte de URLs no absolutas |
+| `tests/test_observability.py` | `/metrics`, envío de logs a Loki y tracing desactivado por defecto |
+| `tests/test_eval_thresholds.py` | Que el runner de evals falle la CI bajo los umbrales |
+| `frontend/lib/*.test.ts` | Cliente SSE (chunks partidos, `route: null`, 422, caída de red), formateadores e inferencia de ruta |
+
+Se corren con `uv run pytest` y `cd frontend && npm test`.
 
 **CI** (`.github/workflows/`):
 
@@ -257,8 +269,11 @@ Levanta LangFuse, Prometheus, Grafana, Tempo y Loki (puertos en la tabla de [Obs
 ### 10. Tests y evals
 
 ```bash
-uv run pytest                                  # unitarios, sin API keys
-uv run python tests/eval_runner.py --guards-only   # evals contra el LLM (usa OpenRouter); exit 1 si bajan de los umbrales
+uv run pytest                                      # backend, sin API keys
+(cd frontend && npm test)                          # frontend
+uv run python tests/eval_runner.py --guards-only   # guardrails + router contra el LLM (usa OpenRouter)
+uv run python tests/eval_runner.py --rag-only      # RAGAS (~2 min, requiere la base indexada)
+# los evals terminan con exit 1 si bajan de los umbrales
 ```
 
 ### Problemas frecuentes
