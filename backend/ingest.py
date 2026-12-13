@@ -6,6 +6,7 @@ import re
 import httpx
 from html.parser import HTMLParser
 
+from backend.chunking import split_markdown
 from backend.config import settings
 from backend.embeddings import embed_batch
 from backend.supabase_client import upsert_document, upsert_chunks
@@ -132,88 +133,6 @@ def clean_text(text: str) -> str:
     return "\n".join(cleaned).strip()
 
 
-# ── Chunking robusto ────────────────────────────────────────
-
-def chunk_text(text: str, chunk_size: int = 1000, overlap: int = 200) -> list[str]:
-    """Divide texto en chunks de ~chunk_size caracteres.
-
-    Intenta cortar por párrafos (doble newline). Si un párrafo es
-    más largo que chunk_size, lo divide por oraciones.
-    """
-    if not text.strip():
-        return []
-
-    # Limpiar el texto primero
-    text = re.sub(r"\n{3,}", "\n\n", text)
-
-    # Separar en párrafos
-    paragraphs = text.split("\n\n")
-    chunks: list[str] = []
-    current: list[str] = []
-    current_len = 0
-
-    for para in paragraphs:
-        para = para.strip()
-        if not para:
-            continue
-
-        para_len = len(para)
-
-        # Si el párrafo solo ya es más grande que chunk_size
-        if para_len > chunk_size:
-            # Guardar lo acumulado
-            if current:
-                chunks.append("\n\n".join(current))
-                current = []
-                current_len = 0
-
-            # Dividir el párrafo grande por oraciones
-            sentences = re.split(r"(?<=[.!?])\s+", para)
-            sub_buf: list[str] = []
-            sub_len = 0
-
-            for sent in sentences:
-                sent_len = len(sent)
-                if sub_len + sent_len > chunk_size and sub_buf:
-                    # Guardar sub-chunk
-                    sub_text = " ".join(sub_buf)
-                    chunks.append(sub_text)
-                    # Overlap
-                    overlap_words = sub_text.split()[-40:]
-                    overlap_text = " ".join(overlap_words) if len(overlap_words) >= 40 else ""
-                    if overlap_text:
-                        sub_buf = [overlap_text]
-                        sub_len = len(overlap_text)
-                    else:
-                        sub_buf = []
-                        sub_len = 0
-                sub_buf.append(sent)
-                sub_len += sent_len
-
-            if sub_buf:
-                chunks.append(" ".join(sub_buf))
-            continue
-
-        # Párrafo normal: acumular
-        if current_len + para_len > chunk_size and current:
-            chunks.append("\n\n".join(current))
-            # Overlap: últimos ~40 palabras del chunk anterior
-            last_text = "\n\n".join(current)
-            words = last_text.split()
-            overlap_text = " ".join(words[-40:]) if len(words) > 40 else words[-1] if words else ""
-            current = [overlap_text] if overlap_text else []
-            current_len = len(overlap_text) if overlap_text else 0
-
-        current.append(para)
-        current_len += para_len
-
-    if current:
-        chunks.append("\n\n".join(current))
-
-    # Filtrar chunks demasiado pequeños (menos de 50 chars)
-    return [c for c in chunks if len(c) >= 50]
-
-
 # ── Download + chunk + embed + upsert ───────────────────────
 
 async def fetch_page(url: str) -> str:
@@ -260,7 +179,7 @@ async def ingest_source(source: dict) -> int:
             print(f"    ⚠ página vacía o muy corta, salteando")
             continue
 
-        chunks = chunk_text(
+        chunks = split_markdown(
             raw_text,
             chunk_size=settings.chunk_size,
             overlap=settings.chunk_overlap,
@@ -271,7 +190,8 @@ async def ingest_source(source: dict) -> int:
             continue
 
         print(f"    Generando embeddings...")
-        embeddings = await embed_batch(chunks)
+        contents = [c.content for c in chunks]
+        embeddings = await embed_batch(contents)
 
         doc_id = await upsert_document(
             title=source["title"],
@@ -282,7 +202,7 @@ async def ingest_source(source: dict) -> int:
 
         chunk_records = [
             {"content": c, "metadata": {"source_id": source["id"], "page_url": page_url}}
-            for c in chunks
+            for c in contents
         ]
         await upsert_chunks(doc_id, chunk_records, embeddings)
         total_chunks += len(chunks)
