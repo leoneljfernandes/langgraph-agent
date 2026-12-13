@@ -5,6 +5,7 @@ Emite eventos para que el frontend muestre feedback en vivo.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import AsyncGenerator
@@ -35,8 +36,38 @@ async def stream_agent_events(
 ) -> AsyncGenerator[str, None]:
     """Genera eventos SSE durante la ejecución del grafo.
 
-    Usa astream_events con v2 para obtener eventos de nodos.
-    El estado final se captura del último evento on_chain_end.
+    El grafo corre en una tarea aparte (`_run_graph`) que deja los SSE en una
+    cola; este generador solo la vacía. Si el consumidor cierra el generador
+    (cliente desconectado) o se cancela, se cancela la tarea del grafo y se
+    espera a que termine, así no queda trabajo huérfano ni se guarda nada.
+    """
+    queue: asyncio.Queue[str | None] = asyncio.Queue()
+    task = asyncio.create_task(_run_graph(agent, initial_state, config, queue))
+    try:
+        while True:
+            item = await queue.get()
+            if item is None:
+                break
+            yield item
+    finally:
+        if not task.done():
+            task.cancel()
+        # asyncio.wait no relanza la excepción de la tarea; si es el consumidor
+        # el que vuelve a recibir una cancelación aquí, esa sí se propaga.
+        await asyncio.wait({task})
+
+
+async def _run_graph(
+    agent: StateGraph,
+    initial_state: AgentState,
+    config: dict | None,
+    queue: asyncio.Queue[str | None],
+) -> None:
+    """Corre el grafo una sola vez y pone los SSE en la cola; al final, `None`.
+
+    El estado final sale del `on_chain_end` de la corrida raíz (`parent_ids`
+    vacío), cuyo `data.output` es el estado completo. El grafo nunca se
+    re-ejecuta: si ese evento no llega, se emite `error` y no se guarda nada.
     """
     final_state: AgentState | None = None
 
@@ -45,50 +76,44 @@ async def stream_agent_events(
             kind = event.get("event", "")
             name = event.get("name", "")
 
+            # ── Fin de la corrida raíz: trae el estado final completo ──
+            if kind == "on_chain_end" and event.get("parent_ids") == []:
+                output = (event.get("data") or {}).get("output")
+                if isinstance(output, dict):
+                    final_state = output
+
             # ── Node start ──
-            if kind == "on_chain_start" and name in _NODE_LABELS:
-                yield _sse("node_start", {
+            elif kind == "on_chain_start" and name in _NODE_LABELS:
+                queue.put_nowait(_sse("node_start", {
                     "node": name,
                     "label": _NODE_LABELS[name],
-                })
+                }))
 
             # ── Node end ──
             elif kind == "on_chain_end" and name in _NODE_LABELS:
-                yield _sse("node_end", {
+                queue.put_nowait(_sse("node_end", {
                     "node": name,
                     "label": _NODE_LABELS[name],
-                })
-
-                # Estado final: termina output_guard, o input_guard si bloqueó
-                # (en ese caso el grafo termina ahí y output_guard nunca corre).
-                if name in ("output_guard", "input_guard"):
-                    data = event.get("data", {}) or {}
-                    output = data.get("output") or {}
-                    if isinstance(output, dict) and (
-                        name == "output_guard" or output.get("guard_blocked")
-                    ):
-                        final_state = output
+                }))
 
             # ── Tokens emitidos por synthesize (adispatch_custom_event) ──
             elif kind == "on_custom_event" and name == "token":
                 text = (event.get("data") or {}).get("text", "")
                 if text:
-                    yield _sse("token", {"text": text})
+                    queue.put_nowait(_sse("token", {"text": text}))
 
             # ── Token streaming de modelos LangChain (si se usaran) ──
             elif kind == "on_chat_model_stream":
-                chunk = event.get("data", {}).get("chunk", {})
+                chunk = (event.get("data") or {}).get("chunk", {})
                 if chunk and hasattr(chunk, "content"):
                     content = chunk.content or ""
                     if content:
-                        yield _sse("token", {"text": content})
+                        queue.put_nowait(_sse("token", {"text": content}))
 
-        # ── Done: si no tenemos final_state del evento, invocar de nuevo
         if final_state is None:
-            result = await agent.ainvoke(initial_state, config)
-            final_state = result if isinstance(result, dict) else {}
+            queue.put_nowait(_sse("error", {"message": "El agente terminó sin estado final"}))
+            return
 
-        final_state = final_state or {}
         response = final_state.get("response", "")
         route = final_state.get("route", "rag")
 
@@ -105,17 +130,21 @@ async def stream_agent_events(
             except Exception:
                 logger.exception("No se pudo guardar el historial de la sesión")
 
-        yield _sse("done", {
+        queue.put_nowait(_sse("done", {
             "response": response,
             # None cuando el input guard bloqueó la pregunta
             "route": route,
             "citations": final_state.get("citations", []),
             "chunks_count": len(final_state.get("retrieved_chunks", [])),
             "hallucination_warning": final_state.get("hallucination_warning"),
-        })
+        }))
 
     except Exception as e:
-        yield _sse("error", {"message": str(e)})
+        logger.exception("Error durante el streaming del agente")
+        queue.put_nowait(_sse("error", {"message": str(e)}))
+    finally:
+        # Siempre se cierra la cola, también si la tarea se cancela.
+        queue.put_nowait(None)
 
 
 def _sse(event: str, data: dict) -> str:

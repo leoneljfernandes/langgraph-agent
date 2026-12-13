@@ -117,3 +117,132 @@ def test_save_failure_does_not_break_stream(monkeypatch):
     monkeypatch.setattr(stream_mod, "save_exchange", boom)
     events = run_stream(build_graph(), base_state())
     assert events[-1][0] == "done"
+
+
+def _capture_saves(monkeypatch) -> list:
+    saved: list = []
+
+    async def fake_save(*a, **kw):
+        saved.append(a)
+
+    monkeypatch.setattr(stream_mod, "save_exchange", fake_save)
+    return saved
+
+
+def test_graph_runs_exactly_once(monkeypatch):
+    monkeypatch.setattr(synth_mod, "_get_client", lambda: FakeOpenAI(["ok"]))
+    _capture_saves(monkeypatch)
+    calls = {"n": 0}
+
+    async def counting_guard(state):
+        calls["n"] += 1
+        return {**state, "guard_blocked": False}
+
+    g = StateGraph(AgentState)
+    g.add_node("input_guard", counting_guard)
+    g.add_node("synthesize", synth_mod.synthesize_node)
+    g.set_entry_point("input_guard")
+    g.add_edge("input_guard", "synthesize")
+    g.add_edge("synthesize", END)
+    graph = g.compile()
+
+    async def fail(*a, **kw):
+        raise AssertionError("el grafo no debe re-ejecutarse con ainvoke")
+
+    graph.ainvoke = fail
+    events = run_stream(graph, base_state())
+
+    assert calls["n"] == 1
+    name, done = events[-1]
+    assert name == "done" and done["response"] == "ok"
+
+
+class NoRootEventGraph:
+    """Grafo falso: emite eventos de nodos pero nunca el on_chain_end raíz."""
+
+    def __init__(self):
+        self.ainvoke_calls = 0
+
+    async def astream_events(self, state, config=None, version="v2"):
+        yield {"event": "on_chain_start", "name": "LangGraph", "parent_ids": [], "data": {}}
+        yield {"event": "on_chain_start", "name": "input_guard", "parent_ids": ["root"], "data": {}}
+        yield {
+            "event": "on_chain_end",
+            "name": "input_guard",
+            "parent_ids": ["root"],
+            "data": {"output": {**state, "response": "parcial"}},
+        }
+
+    async def ainvoke(self, *a, **kw):
+        self.ainvoke_calls += 1
+        return {"response": "re-ejecutado"}
+
+
+def test_missing_root_event_emits_error_without_rerun(monkeypatch):
+    saved = _capture_saves(monkeypatch)
+    fake_graph = NoRootEventGraph()
+    events = run_stream(fake_graph, base_state())
+
+    assert events[-1] == ("error", {"message": "El agente terminó sin estado final"})
+    assert not any(e == "done" for e, _ in events)
+    assert fake_graph.ainvoke_calls == 0 and saved == []
+
+
+def build_blocking_graph(flags: dict):
+    """Grafo cuyo primer nodo se bloquea para siempre; marca si lo cancelaron."""
+
+    async def input_guard(state):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            flags["cancelled"] = True
+            raise
+        return state
+
+    g = StateGraph(AgentState)
+    g.add_node("input_guard", input_guard)
+    g.set_entry_point("input_guard")
+    g.add_edge("input_guard", END)
+    return g.compile()
+
+
+def test_client_disconnect_cancels_graph(monkeypatch):
+    saved = _capture_saves(monkeypatch)
+    flags = {"cancelled": False}
+    blocking_graph = build_blocking_graph(flags)
+
+    async def go():
+        gen = stream_mod.stream_agent_events(blocking_graph, base_state(), {})
+        first = await gen.__anext__()  # primer node_start
+        await gen.aclose()
+        await asyncio.sleep(0.1)
+        return first, flags["cancelled"]
+
+    first, cancelled = asyncio.run(go())
+    assert first.startswith("event: node_start")
+    assert cancelled is True and saved == []
+
+
+def test_consumer_cancellation_cancels_graph(monkeypatch):
+    saved = _capture_saves(monkeypatch)
+    flags = {"cancelled": False}
+    blocking_graph = build_blocking_graph(flags)
+
+    async def go():
+        started = asyncio.Event()
+
+        async def consume():
+            async for _ in stream_mod.stream_agent_events(blocking_graph, base_state(), {}):
+                started.set()
+
+        consumer = asyncio.create_task(consume())
+        await started.wait()
+        consumer.cancel()
+        try:
+            await consumer
+        except asyncio.CancelledError:
+            pass
+        await asyncio.sleep(0.1)
+        return flags["cancelled"]
+
+    assert asyncio.run(go()) is True and saved == []
