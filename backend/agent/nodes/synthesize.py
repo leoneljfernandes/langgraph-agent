@@ -7,6 +7,7 @@ from openai import AsyncOpenAI
 
 from backend.config import settings
 from backend.metrics import record_llm_usage
+from backend.agent.history import format_history
 from backend.agent.state import AgentState
 
 SYSTEM_PROMPT = """Eres un asistente de documentación técnica especializado en LangChain, LangGraph, MCP y el ecosistema de agentes LLM.
@@ -41,16 +42,7 @@ async def synthesize_node(state: AgentState) -> AgentState:
     context = state.get("context", "")
     question = state["question"]
 
-    # Preparar historial como bloque de texto
-    history = state.get("conversation_history", [])
-    history_text = ""
-    if history:
-        lines = []
-        for m in history[-6:]:  # últimos 3 exchanges
-            role = "Usuario" if m["role"] == "user" else "Asistente"
-            content = m["content"][:500]  # truncar para no saturar
-            lines.append(f"{role}: {content}")
-        history_text = "Historial de la conversación:\n" + "\n".join(lines)
+    history_text = format_history(state.get("conversation_history", []))
 
     if not context and not history_text:
         response = "No encontré información relevante en la documentación disponible."

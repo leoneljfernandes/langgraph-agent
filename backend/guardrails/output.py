@@ -67,7 +67,7 @@ async def check_hallucination(response: str, context: str) -> str | None:
             messages=[
                 {"role": "system", "content": HALLUCINATION_PROMPT},
                 {"role": "user", "content": (
-                    f"--- CONTEXTO ---\n{context[:4000]}\n\n"
+                    f"--- CONTEXTO ---\n{context[:12000]}\n\n"
                     f"--- RESPUESTA ---\n{response[:2000]}"
                 )},
             ],

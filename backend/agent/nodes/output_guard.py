@@ -7,6 +7,7 @@ Ejecuta dos validaciones:
 
 from __future__ import annotations
 
+from backend.agent.history import format_history
 from backend.agent.state import AgentState
 from backend.guardrails.output import check_hallucination, ensure_citations
 
@@ -22,7 +23,9 @@ async def output_guard_node(state: AgentState) -> AgentState:
     response = ensure_citations(response, citations, chunks)
 
     # 2. Detectar posible alucinación
-    warning = await check_hallucination(response, context)
+    # El juez también ve el historial: lo que sale de la conversación está respaldado.
+    history_text = format_history(state.get("conversation_history", []))
+    warning = await check_hallucination(response, f"{context}\n\n{history_text}".strip())
 
     # Si hay warning, lo agregamos como nota al final
     if warning:

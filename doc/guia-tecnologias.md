@@ -557,7 +557,7 @@ flowchart LR
 
 **Capa 2: output guard.** [backend/guardrails/output.py](../backend/guardrails/output.py) + [nodes/output_guard.py](../backend/agent/nodes/output_guard.py).
 - `ensure_citations()` es **determinística**: si hubo chunks pero la respuesta no tiene ninguna cita `[N]` (y no es un "no encontré"), agrega al final una lista `**Fuentes:**` con hasta 5 citas.
-- `check_hallucination()` es un **LLM juez**: recibe el contexto (truncado a 4000 caracteres) y la respuesta (2000) y devuelve `ok|safe` o `warning|qué no está respaldado`. El prompt aclara qué **no** cuenta como alucinación (saludos, opiniones, transiciones) para reducir falsos positivos. No se ejecuta si la respuesta tiene menos de 50 caracteres o si no hay contexto.
+- `check_hallucination()` es un **LLM juez**: recibe el contexto (truncado a 12000 caracteres) y la respuesta (2000) y devuelve `ok|safe` o `warning|qué no está respaldado`. El prompt aclara qué **no** cuenta como alucinación (saludos, opiniones, transiciones) para reducir falsos positivos. No se ejecuta si la respuesta tiene menos de 50 caracteres o si no hay contexto.
 - **No bloqueante:** si detecta algo, no borra la respuesta. Agrega una nota "⚠️ posible afirmación no verificada" y llena `hallucination_warning`. El frontend ([frontend/lib/use-chat.ts](../frontend/lib/use-chat.ts)) quita esa nota del texto y la muestra como advertencia aparte.
 
 ### Por qué así: trade-offs

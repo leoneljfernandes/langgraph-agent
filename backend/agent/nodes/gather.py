@@ -6,7 +6,7 @@ from backend.agent.state import AgentState
 
 
 async def gather_node(state: AgentState) -> AgentState:
-    """Ensambla el contexto final combinando chunks, web y conversación."""
+    """Ensambla el contexto final combinando chunks y web."""
     parts = []
 
     # 1. Chunks de RAG
@@ -33,16 +33,6 @@ async def gather_node(state: AgentState) -> AgentState:
             "similarity": None,
             "kind": "web",
         })
-
-    # 3. Historial de conversación (siempre incluido si existe)
-    history = state.get("conversation_history", [])
-    if history:
-        lines = []
-        for m in history[-6:]:  # últimos 3 exchanges
-            role = "Usuario" if m["role"] == "user" else "Asistente"
-            content = m["content"][:300]
-            lines.append(f"{role}: {content}")
-        parts.append("Historial de la conversación:\n" + "\n".join(lines))
 
     context = "\n---\n".join(parts) if parts else ""
 
