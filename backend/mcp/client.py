@@ -44,6 +44,13 @@ class MCPToolError(Exception):
     """La herramienta MCP no pudo devolver un resultado estructurado."""
 
 
+def _running_loop() -> asyncio.AbstractEventLoop | None:
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+
 def _is_transport_error(e: BaseException) -> bool:
     """Errores que indican conexión rota (no un fallo de la herramienta).
 
@@ -99,21 +106,30 @@ class _MCPConnection:
 
     Los contextos viven en una tarea propia: si el transporte HTTP se cae, cancela
     la tarea que lo abrió, y esa no puede ser el lifespan ni un request.
+    La conexión pertenece al event loop donde se abrió: la CLI hace un asyncio.run por
+    pregunta, y desde otro loop la conexión cuenta como muerta.
     """
 
     def __init__(self) -> None:
         self.session: ClientSession | None = None
         self._closing = asyncio.Event()
         self._task: asyncio.Task | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     @property
     def alive(self) -> bool:
-        """Hay sesión y la tarea que sostiene el transporte sigue corriendo."""
-        return self.session is not None and self._task is not None and not self._task.done()
+        """Hay sesión, la tarea del transporte sigue corriendo y es del loop actual."""
+        return (
+            self.session is not None
+            and self._task is not None
+            and not self._task.done()
+            and self._loop is _running_loop()
+        )
 
     async def connect(self, target: StdioServerParameters | str) -> None:
         """Conecta al servidor (subproceso o URL) y mantiene los contextos abiertos."""
-        ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._loop = asyncio.get_running_loop()
+        ready: asyncio.Future[None] = self._loop.create_future()
         self._task = asyncio.create_task(self._run(target, ready))
         try:
             await ready
@@ -136,14 +152,23 @@ class _MCPConnection:
         except BaseException as e:  # incluye la cancelación que dispara el transporte
             if not ready.done():
                 ready.set_exception(ConnectionError(f"No se pudo conectar: {e!r}"))
-            elif not ready.cancelled() and not self._closing.is_set():
-                # ready cancelado = se canceló connect() durante el arranque: no hubo conexión
+            elif not isinstance(e, asyncio.CancelledError) and not self._closing.is_set():
+                # La cancelación viene de afuera (connect() cancelado, cierre del loop al
+                # terminar un asyncio.run): no es una pérdida. Una caída real del transporte
+                # además se reporta en la próxima llamada, al reconectar.
                 print(f"[mcp] Conexión perdida: {e!r}", file=sys.stderr)
         finally:
             self.session = None
 
     async def close(self) -> None:
         """Cierra la conexión limpiamente; si el transporte no responde, cancela la tarea."""
+        if self._loop is not _running_loop():
+            # Tarea de otro loop: no se puede esperar desde acá. Si ese loop ya cerró,
+            # asyncio.run la canceló al terminar; si sigue vivo, se le pide el cierre.
+            if self._loop is not None and not self._loop.is_closed():
+                self._loop.call_soon_threadsafe(self._closing.set)
+            self.session = None
+            return
         self._closing.set()
         if self._task is not None:
             _, pending = await asyncio.wait([self._task], timeout=_CLOSE_TIMEOUT_SECONDS)
@@ -171,8 +196,16 @@ class MCPClientManager:
         self._servers = servers or _default_servers()
         self._connection_factory = connection_factory or _connect_server
         self._connections: dict[str, _MCPConnection] = {}
-        # Un lock por servidor: dos llamadas que ven la caída a la vez reconectan una sola vez
-        self._locks: dict[str, asyncio.Lock] = {}
+        # Un lock por servidor: dos llamadas que ven la caída a la vez reconectan una sola vez.
+        # Se guarda con su loop: un asyncio.Lock disputado queda atado al loop donde se usó.
+        self._locks: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Lock]] = {}
+
+    def _lock(self, name: str) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        entry = self._locks.get(name)
+        if entry is None or entry[0] is not loop:
+            entry = self._locks[name] = (loop, asyncio.Lock())
+        return entry[1]
 
     def _server(self, name: str) -> MCPServerDef | None:
         return next((s for s in self._servers if s.name == name), None)
@@ -217,13 +250,16 @@ class MCPClientManager:
         if server is None or not server.enabled:
             raise MCPToolError(f"Servidor MCP '{name}' no conectado.")
 
-        async with self._locks.setdefault(name, asyncio.Lock()):
+        async with self._lock(name):
             conn = self._connections.get(name)
             if conn is not None and conn is not stale and conn.alive:
                 return conn
             if conn is not None:
                 del self._connections[name]
-                await conn.close()
+                try:
+                    await conn.close()
+                except Exception as e:  # una conexión muerta que no cierra no impide reconectar
+                    print(f"[mcp] {name}: error al cerrar la conexión vieja: {e!r}", file=sys.stderr)
             try:
                 conn = await self._connection_factory(server)
             except Exception as e:

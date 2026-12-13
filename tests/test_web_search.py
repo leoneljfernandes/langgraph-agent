@@ -159,6 +159,7 @@ async def http_server(monkeypatch, port=None):
         await stop()
 
 
+@pytest.mark.real_mcp
 def test_http_round_trip_over_loopback(monkeypatch):
     setup(monkeypatch, {"bing": GOOD})
 
@@ -174,6 +175,7 @@ def test_http_round_trip_over_loopback(monkeypatch):
     assert asyncio.run(scenario()) == {"results": [EXPECTED]}
 
 
+@pytest.mark.real_mcp
 def test_server_lost_mid_session_only_fails_the_tool_call(monkeypatch):
     async def scenario():
         async with asyncio.timeout(10), http_server(monkeypatch) as stop:
@@ -192,6 +194,7 @@ def test_server_lost_mid_session_only_fails_the_tool_call(monkeypatch):
     asyncio.run(scenario())
 
 
+@pytest.mark.real_mcp
 def test_reconnects_after_server_restart(monkeypatch, capsys):
     setup(monkeypatch, {"bing": GOOD})
     port = free_port()
@@ -210,6 +213,24 @@ def test_reconnects_after_server_restart(monkeypatch, capsys):
     assert asyncio.run(scenario()) == {"results": [EXPECTED]}
 
 
+@pytest.mark.real_mcp
+def test_same_manager_across_event_loops(monkeypatch, capsys):
+    """`langgraph-agent ask` corre un asyncio.run por pregunta con el mismo singleton."""
+    setup(monkeypatch, {"bing": GOOD})
+    port = free_port()
+    monkeypatch.setenv("MCP_WEB_SEARCH_URL", f"http://127.0.0.1:{port}/mcp")
+    manager = mcp_client.MCPClientManager()
+
+    async def ask():
+        async with asyncio.timeout(10), http_server(monkeypatch, port):
+            return await manager.call_tool("web-search", "web_search", {"query": "x"})
+
+    assert asyncio.run(ask()) == {"results": [EXPECTED]}
+    assert asyncio.run(ask()) == {"results": [EXPECTED]}
+    assert "Conexión perdida" not in capsys.readouterr().err
+
+
+@pytest.mark.real_mcp
 def test_unreachable_url_does_not_abort_startup(monkeypatch, capsys):
     monkeypatch.setenv("MCP_WEB_SEARCH_URL", f"http://127.0.0.1:{free_port()}/mcp")
 
@@ -224,6 +245,7 @@ def test_unreachable_url_does_not_abort_startup(monkeypatch, capsys):
     assert "Error al conectar web-search" in capsys.readouterr().err
 
 
+@pytest.mark.real_mcp
 def test_stdio_round_trip_lists_tools(monkeypatch):
     monkeypatch.delenv("MCP_WEB_SEARCH_URL", raising=False)
 

@@ -43,6 +43,7 @@ class Factory:
 
     async def __call__(self, server: mcp_client.MCPServerDef) -> FakeConnection:
         self.calls += 1
+        await asyncio.sleep(0)  # conectar cede el control, como una conexión real
         behaviour = self.behaviours.pop(0) if len(self.behaviours) > 1 else self.behaviours[0]
         if isinstance(behaviour, BaseException):
             raise behaviour
@@ -259,6 +260,52 @@ def test_concurrent_calls_reconnect_once():
     assert factory.calls == 2
 
 
+def test_lock_works_across_event_loops():
+    """La CLI hace un asyncio.run por pregunta sobre el mismo manager (singleton)."""
+    factory = Factory(raising(anyio.ClosedResourceError()), ok())
+    manager = manager_with(factory)
+
+    async def concurrent_calls():
+        return await asyncio.gather(call(manager), call(manager))
+
+    async def first():
+        await manager.start_all()
+        return await concurrent_calls()  # el lock queda disputado en este loop
+
+    async def second():
+        factory.connections[-1].alive = False  # la conexión del loop anterior ya no sirve
+        return await concurrent_calls()
+
+    assert asyncio.run(first()) == [{"results": []}] * 2
+    assert asyncio.run(second()) == [{"results": []}] * 2
+    assert factory.calls == 3
+
+
+def test_reconnect_survives_failing_close():
+    factory = Factory(raising(anyio.ClosedResourceError()), ok())
+
+    async def scenario():
+        manager = await started(factory)
+
+        async def broken_close():
+            raise RuntimeError("Event loop is closed")
+
+        factory.connections[0].close = broken_close
+        return await call(manager)
+
+    assert run(scenario) == {"results": []}
+
+
+def test_default_server_is_blocked_in_tests():
+    """Guarda de conftest: sin el marker real_mcp no se lanza el servidor real."""
+
+    async def scenario():
+        await mcp_client.get_mcp_client().call_tool("web-search", "web_search", {"query": "x"})
+
+    with pytest.raises(mcp_client.MCPToolError, match="bloqueada"):
+        run(scenario)
+
+
 def test_unknown_server_raises_tool_error():
     async def scenario():
         await manager_with(Factory(ok())).call_tool("otro", "web_search", {})
@@ -295,6 +342,7 @@ def test_close_cancels_transport_that_does_not_finish(monkeypatch):
 
     async def scenario():
         conn = mcp_client._MCPConnection()
+        conn._loop = asyncio.get_running_loop()
         conn._task = asyncio.create_task(asyncio.Event().wait())  # transporte colgado al cerrar
         async with asyncio.timeout(1):
             await conn.close()
