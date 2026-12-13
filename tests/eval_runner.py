@@ -224,9 +224,9 @@ def compute_rag_summary(results: list[dict]) -> dict:
             "total": len(results),
             "passed": 0,
             "avg_faithfulness": 0,
-            "avg_precision": 0,
-            "avg_recall": 0,
-            "avg_relevancy": 0,
+            "avg_context_precision": 0,
+            "avg_context_recall": 0,
+            "avg_answer_relevancy": 0,
         }
 
     return {

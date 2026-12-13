@@ -107,6 +107,16 @@ uv run python tests/eval_runner.py --json             # salida JSON
 uv run python tests/eval_runner.py --save-to-supabase # guarda en la tabla `evals`
 ```
 
+**Línea base** (ejecución real contra OpenRouter y la base indexada, 2026-12-13):
+
+| Batería | Resultado |
+|---|---|
+| Guardrails | 12/12 (100 %) |
+| Router | 8/8 (100 %) |
+| RAGAS | faithfulness 0,75 · context precision 0,61 · context recall 0,44 · answer relevancy 0,64 |
+
+`rag-002` (*¿Cómo se usa pgvector con LangChain?*) puntúa 0: ningún fragmento supera el umbral de similitud porque el corpus ingerido (LangGraph, LangChain y MCP) no incluye documentación de pgvector. Para cubrirla hay que agregar esas páginas a `DOC_SOURCES` en `backend/ingest.py`. Al ser 1 de 4 consultas, la faithfulness promedio queda a solo 0,05 del umbral de CI (0,7).
+
 **Tests unitarios** (sin API keys, el LLM y Supabase están simulados): `tests/test_guardrails.py` (estructura del dataset, citas y grafo) y `tests/test_stream.py` (streaming de tokens, persistencia del historial y bloqueos). Se corren con `uv run pytest`.
 
 **CI** (`.github/workflows/`):

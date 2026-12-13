@@ -55,6 +55,28 @@ def _init_ragas():
     return llm, client
 
 
+_embeddings = None
+
+
+def _get_embeddings():
+    """Modelo de embeddings para AnswerRelevancy (las métricas "collections" exigen
+    una interfaz de embeddings moderna; pasarles el LLM falla)."""
+    global _embeddings
+    if _embeddings is None:
+        from ragas.embeddings import embedding_factory
+
+        from openai import AsyncOpenAI  # las métricas se evalúan con ascore(): cliente async
+
+        client = AsyncOpenAI(
+            api_key=settings.openrouter_api_key,
+            base_url=settings.openrouter_base_url,
+        )
+        _embeddings = embedding_factory(
+            "openai", model=settings.embedding_model, client=client, interface="modern"
+        )
+    return _embeddings
+
+
 # ── Carga de queries ────────────────────────────────────────
 
 def load_rag_queries(path: str | None = None) -> list[dict]:
@@ -136,7 +158,7 @@ async def score_faithfulness(
         response=answer,
         retrieved_contexts=contexts,
     )
-    return result.score
+    return result.value
 
 
 async def score_context_precision(
@@ -152,7 +174,7 @@ async def score_context_precision(
         reference=ground_truth,
         retrieved_contexts=contexts,
     )
-    return result.score
+    return result.value
 
 
 async def score_context_recall(
@@ -168,7 +190,7 @@ async def score_context_recall(
         retrieved_contexts=contexts,
         reference=ground_truth,
     )
-    return result.score
+    return result.value
 
 
 async def score_answer_relevancy(
@@ -177,12 +199,12 @@ async def score_answer_relevancy(
     answer: str,
 ) -> float:
     """Evalúa qué tan relevante es la respuesta a la pregunta."""
-    metric = AnswerRelevancy(llm=llm, embeddings=llm)
+    metric = AnswerRelevancy(llm=llm, embeddings=_get_embeddings())
     result = await metric.ascore(
         user_input=question,
         response=answer,
     )
-    return result.score
+    return result.value
 
 
 # ── Evaluación completa ─────────────────────────────────────
@@ -200,6 +222,22 @@ async def eval_rag_query(
 
     answer = agent_result["answer"]
     contexts = agent_result["contexts"]
+
+    if not contexts:
+        # Retrieval vacío (nada superó el umbral de similitud): RAGAS no puede puntuar sin
+        # contextos. Es un fallo real del retrieval, así que cuenta como 0 y no como error.
+        print("  ⚠️  Sin fragmentos recuperados: se puntúa 0")
+        return {
+            "id": query["id"],
+            "question": question[:80],
+            "faithfulness": 0.0,
+            "context_precision": 0.0,
+            "context_recall": 0.0,
+            "answer_relevancy": 0.0,
+            "chunks_retrieved": 0,
+            "answer_length": len(answer),
+            "answer_preview": answer[:150],
+        }
 
     print(f"  ▶ Evaluando faithfulness...")
     faithfulness = await score_faithfulness(llm, question, answer, contexts)

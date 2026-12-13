@@ -37,3 +37,12 @@ def test_rag_low_faithfulness():
 
 def test_rag_all_errors_is_a_failure():
     assert "rag" in check(rag=[{"error": "boom"}])[0]
+
+
+def test_rag_summary_has_the_keys_the_report_prints_even_if_all_queries_errored():
+    """Regresión: con todos los resultados en error, el reporte fallaba con KeyError."""
+    from tests.eval_runner import compute_rag_summary
+
+    summary = compute_rag_summary([{"error": "boom"}])
+    for key in ("avg_faithfulness", "avg_context_precision", "avg_context_recall", "avg_answer_relevancy"):
+        assert key in summary
