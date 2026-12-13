@@ -6,7 +6,7 @@ import re
 import httpx
 from html.parser import HTMLParser
 
-from backend.chunking import split_markdown
+from backend.chunking import split_code_segments, split_markdown
 from backend.config import settings
 from backend.embeddings import embed_batch
 from backend.supabase_client import upsert_document, upsert_chunks
@@ -112,54 +112,54 @@ def html_to_text(html: str) -> str:
     return parser.text
 
 
-def clean_text(text: str) -> str:
-    """Normaliza el texto y remueve bloques de navegación."""
-    # Remover bloques "Documentation Index" que aparecen en todas las páginas de Mintlify
-    text = re.sub(
-        r"> ## Documentation Index.*?further\.",
-        "",
-        text,
-        flags=re.DOTALL,
-    )
-    # Remover líneas de edición (Edit this page, file an issue)
-    text = re.sub(r"\[Edit this page.*?\]\(.*?\)", "", text)
+def _clean_prose(text: str) -> str:
+    """Remueve el ruido de navegación de un tramo que no es código."""
+    # Bloques "Documentation Index" que aparecen en todas las páginas de Mintlify
+    text = re.sub(r"> ## Documentation Index.*?further\.", "", text, flags=re.DOTALL)
+    # Líneas de edición (Edit this page, file an issue)
+    text = re.sub(r"(?m)^\[Edit this page.*$", "", text)
     text = re.sub(r"\[file an issue.*?\]\(.*?\)", "", text)
-    # Remover líneas de más de 200 chars sin espacios (código base64, etc.)
-    text = re.sub(r"(?m)^[^\s]{200,}$\n?", "", text)
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    text = re.sub(r" {2,}", " ", text)
-    lines = text.split("\n")
-    cleaned = [l for l in lines if len(l.strip()) > 10]
-    return "\n".join(cleaned).strip()
+    # Separadores horizontales
+    text = re.sub(r"(?m)^ *([*_-])\1{2,} *$", "", text)
+    # Líneas de 200+ chars sin espacios (código base64, etc.)
+    text = re.sub(r"(?m)^\S{200,}$", "", text)
+    # Espacios repetidos, sin tocar la indentación de listas
+    text = re.sub(r"(?<=\S) {2,}", " ", text)
+    # El "\n" de cada borde representa la unión con el tramo de código vecino
+    return re.sub(r"\n{3,}", "\n\n", f"\n{text}\n")[1:-1]
+
+
+def clean_text(text: str) -> str:
+    """Remueve ruido preservando la estructura markdown y el código intacto."""
+    # Front matter YAML con instrucciones para agentes
+    text = re.sub(r"\A\s*---\n[\w-]+:.*?\n---\n", "", text, flags=re.DOTALL)
+    segments = split_code_segments(text)
+    cleaned = [t if is_code else _clean_prose(t) for is_code, t in segments]
+    return "\n".join(cleaned).strip("\n").rstrip()
 
 
 # ── Download + chunk + embed + upsert ───────────────────────
+
+def _is_markdown(resp: httpx.Response) -> bool:
+    return "markdown" in resp.headers.get("content-type", "")
+
 
 async def fetch_page(url: str) -> str:
     """Descarga una página y devuelve el texto limpio."""
     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
         # Try markdown first (Mintlify sites)
-        md_url = url.rstrip("/") + ".md"
-        resp = await client.get(
-            md_url,
-            headers={
-                "User-Agent": "LangGraph-Agent/1.0 (educational RAG project)",
-                "Accept": "text/markdown, text/html",
-            },
-        )
+        md_url = url if url.endswith(".md") else url.rstrip("/") + ".md"
+        headers = {
+            "User-Agent": "LangGraph-Agent/1.0 (educational RAG project)",
+            "Accept": "text/markdown, text/html",
+        }
+        resp = await client.get(md_url, headers=headers)
+        if md_url != url and not (resp.status_code == 200 and _is_markdown(resp)):
+            resp = await client.get(url, headers=headers)
+        resp.raise_for_status()
 
-        if resp.status_code == 200 and "markdown" in resp.headers.get("content-type", ""):
-            text = resp.text
-        else:
-            resp = await client.get(
-                url,
-                headers={
-                    "User-Agent": "LangGraph-Agent/1.0 (educational RAG project)",
-                },
-            )
-            resp.raise_for_status()
-            text = html_to_text(resp.text)
-
+        # El markdown no pasa por el parser HTML: perdería indentación y tags
+        text = resp.text if _is_markdown(resp) else html_to_text(resp.text)
         return clean_text(text)
 
 

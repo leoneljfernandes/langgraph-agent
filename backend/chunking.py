@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 
 _HEADING = re.compile(r"^(#{1,6}) (.*)$")
-_FENCE = re.compile(r"^\s*(`{3,})(.*)$")
+FENCE = re.compile(r"^\s*(`{3,})(.*)$")
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
@@ -26,6 +26,24 @@ class _Block:
     text: str
     is_code: bool = False
     sep: str = "\n\n"  # separador respecto del bloque anterior
+
+
+def split_code_segments(text: str) -> list[tuple[bool, str]]:
+    """Separa el texto en tramos (es_código, texto), sin perder ninguna línea."""
+    segments: list[tuple[bool, list[str]]] = []
+    fence = ""  # marcador del fence abierto, o ""
+    for line in text.split("\n"):
+        marker = FENCE.match(line)
+        is_code = bool(fence or marker)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ""
+        elif marker:
+            fence = marker[1]
+        if not segments or segments[-1][0] != is_code:
+            segments.append((is_code, []))
+        segments[-1][1].append(line)
+    return [(is_code, "\n".join(lines)) for is_code, lines in segments]
 
 
 def split_markdown(
@@ -64,7 +82,7 @@ def _sections(text: str) -> list[tuple[str, list[_Block]]]:
             blocks.clear()
 
     for line in text.splitlines():
-        marker = _FENCE.match(line)
+        marker = FENCE.match(line)
         if fence:
             lines.append(line)
             closes = marker and marker[1].startswith(fence) and not marker[2].strip()
@@ -117,7 +135,7 @@ def _fit(block: _Block, chunk_size: int, overlap: int) -> list[_Block]:
 def _split_code(code: str, chunk_size: int) -> list[_Block]:
     """Parte un bloque de código por líneas, re-envolviendo cada pedazo."""
     first, *body, last = code.split("\n")
-    fence, info = _FENCE.match(first).groups()
+    fence, info = FENCE.match(first).groups()
     indent = first[: first.index(fence)]
     lang = info.split()[0] if info.split() else ""
     opening, closing = f"{indent}{fence}{lang}", last
