@@ -7,6 +7,13 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Carga .env de la raíz del repo para todos los entrypoints (serve, ingest, ask, evals).
+# No pisa variables que ya estén definidas en el entorno.
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 
 @dataclass
