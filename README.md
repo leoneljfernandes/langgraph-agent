@@ -155,7 +155,7 @@ Se corren con `uv run pytest` y `cd frontend && npm test`.
 | Herramienta | Qué cubre | Estado |
 |---|---|---|
 | **LangFuse Cloud** | El span raíz `agent.run`, un span por nodo y cada llamada al LLM (tokens y costo), para `/api/ask` y `/api/ask/stream`. Se activa con `LANGFUSE_PUBLIC_KEY` y `LANGFUSE_SECRET_KEY` | Implementado |
-| **OpenTelemetry → Tempo** | La misma traza (mismo `trace_id`) más el span HTTP. Se activa con `OTEL_EXPORTER_OTLP_ENDPOINT` (p. ej. `http://localhost:4317`) | Implementado |
+| **OpenTelemetry → Tempo** | La misma traza (mismo `trace_id`) más el span HTTP. Se activa con `OTEL_EXPORTER_OTLP_ENDPOINT` (p. ej. `http://localhost:4317`). Con LangFuse y OTLP activos a la vez, los prompts y las respuestas también llegan a Tempo. | Implementado |
 | **Streaming SSE** | `node_start` / `node_end` muestran al usuario en vivo qué está haciendo el agente | Implementado |
 | **Prometheus + Grafana** | `GET /metrics`: métricas HTTP, tokens, errores del LLM, corridas por ruta, latencia por nodo, recuperación, llamadas MCP y guardrails. Cuatro dashboards (visión general, trazas, logs y LLM con datos de LangFuse) y alertas `AgentDown`, `HighLatency`, `HighErrorRate`, `High4xxRate`, `NoTraffic` | Implementado |
 | **Loki** | Con `LOKI_URL=http://localhost:3100` los logs del backend se envían como JSON con `trace_id`, etiqueta `job="langgraph-agent"`, en un hilo aparte | Implementado (opt-in) |
@@ -171,6 +171,8 @@ El stack local (Grafana, Prometheus, Tempo y Loki) se levanta con `docker compos
 | Tempo (OTLP gRPC) | 4317 |
 | Loki | 3100 |
 
+Los puertos se publican solo en `127.0.0.1`.
+
 ---
 
 ## Actualizar una instalación existente
@@ -182,7 +184,7 @@ Si ya tenías el proyecto andando antes de estas mejoras, seguí este orden.
 - Pará Grafana con `docker stop langgraph-agent-grafana`. Así, al arrancar de nuevo, borra solo el dashboard viejo.
 - Si `git status` muestra cambios sin commitear (p. ej. en los compose, en `infra/monitoring/` o una carpeta `doc/` sin trackear), guardalos con `git stash push -u` antes del merge; si no, git puede negarse a fusionar. Borrá el stash recién cuando confirmes que no te falta nada.
 
-**1. Base de datos (obligatorio).** En el SQL Editor de Supabase ejecutá **solo** `supabase/migrations/20261213000001_idempotent_ingest_hnsw.sql` (una vez; las dos primeras ya están aplicadas). Con Supabase local: `npx supabase migration up` (no uses `db reset`, borra tus datos). La migración elimina los documentos duplicados por URL y cambia el índice a `hnsw`.
+**1. Base de datos (obligatorio).** En el SQL Editor de Supabase ejecutá **solo** `supabase/migrations/20261213000001_idempotent_ingest_hnsw.sql` (una vez; las dos primeras ya están aplicadas). En un proyecto enlazado con la CLI (`supabase link`) usá `npx supabase db push` en lugar del SQL Editor: aplicarla a mano desincroniza el historial de migraciones. Si las dos primeras las aplicaste a mano, antes de `db push` marcalas con `npx supabase migration repair --status applied 20250101000001 20250101000002`. Con Supabase local: `npx supabase migration up` (no uses `db reset`, borra tus datos). La migración elimina los documentos duplicados por URL y cambia el índice a `hnsw`. También activa RLS en las cuatro tablas y deja las funciones ejecutables solo por `service_role`.
 
 **2. Re-ingerir.** `uv sync && uv run langgraph-agent ingest`. Los documentos viejos no tienen hash, así que se regeneran todos con el chunker nuevo (consume créditos).
 
@@ -226,7 +228,7 @@ uv sync                              # backend (incluye pytest y ragas)
 
 ### 3. Base de datos (Supabase)
 
-Elegí **una** opción. En ambas se aplican las tres migraciones de `supabase/migrations/` (extensión `vector`, tablas `documents`, `embeddings`, `conversations` y `evals`, funciones `match_embeddings` y `replace_document`, y permisos para `service_role`).
+Elegí **una** opción. En ambas se aplican las tres migraciones de `supabase/migrations/` (extensión `vector`, tablas `documents`, `embeddings`, `conversations` y `evals`, funciones `match_embeddings` y `replace_document`, permisos para `service_role` y RLS activado en las tablas).
 
 **A. Proyecto en la nube**
 

@@ -18,7 +18,7 @@ services:
     image: prom/prometheus:v3.15.0
     container_name: langgraph-agent-prometheus
     ports:
-      - "9091:9090"
+      - "127.0.0.1:9091:9090"
     volumes:
       - ./infra/monitoring/prometheus:/etc/prometheus:ro,z
       - prometheus-data:/prometheus
@@ -35,9 +35,9 @@ services:
     image: grafana/tempo:2.8.2
     container_name: langgraph-agent-tempo
     ports:
-      - "3200:3200"   # Tempo HTTP
-      - "4317:4317"   # OTLP gRPC
-      - "4318:4318"   # OTLP HTTP
+      - "127.0.0.1:3200:3200"   # Tempo HTTP
+      - "127.0.0.1:4317:4317"   # OTLP gRPC
+      - "127.0.0.1:4318:4318"   # OTLP HTTP
     volumes:
       - ./infra/monitoring/tempo.yml:/etc/tempo/tempo.yml:ro,z
       - tempo-data:/var/tempo
@@ -50,7 +50,7 @@ services:
     image: grafana/loki:3.7.8
     container_name: langgraph-agent-loki
     ports:
-      - "3100:3100"
+      - "127.0.0.1:3100:3100"
     volumes:
       - ./infra/monitoring/loki:/etc/loki:ro,z
       - loki-data:/loki
@@ -63,7 +63,7 @@ services:
     image: grafana/grafana:13.2.3
     container_name: langgraph-agent-grafana
     ports:
-      - "3001:3000"
+      - "127.0.0.1:3001:3000"
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Definí GRAFANA_ADMIN_PASSWORD en .env}

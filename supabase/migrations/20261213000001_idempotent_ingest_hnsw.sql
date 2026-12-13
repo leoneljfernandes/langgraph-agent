@@ -102,3 +102,17 @@ $$;
 -- 7. Permisos para service_role
 GRANT EXECUTE ON FUNCTION replace_document(text, text, text, jsonb, text, jsonb) TO service_role;
 GRANT EXECUTE ON FUNCTION match_embeddings(vector, float, int) TO service_role;
+
+-- 8. Solo el backend (service_role) accede a los datos. PostgreSQL y Supabase dan
+--    EXECUTE por defecto a PUBLIC, anon y authenticated: se revoca.
+REVOKE EXECUTE ON FUNCTION
+    replace_document(text, text, text, jsonb, text, jsonb),
+    match_embeddings(vector, float, int)
+FROM PUBLIC, anon, authenticated;
+
+-- RLS sin políticas: anon y authenticated no ven ni escriben filas.
+-- service_role se saltea RLS.
+ALTER TABLE documents     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE embeddings    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE conversations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE evals         ENABLE ROW LEVEL SECURITY;

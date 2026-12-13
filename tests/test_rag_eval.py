@@ -319,3 +319,19 @@ def test_eval_rag_query_without_contexts_is_a_miss(monkeypatch):
     monkeypatch.setattr(rag_eval, "agent_ask", fake_ask_returning(AgentResult(answer="nada")))
     query = {"id": "r", "question": "q", "ground_truth": "g", "expected_sources": ["u"]}
     assert asyncio.run(rag_eval.eval_rag_query(None, query))["retrieval_hit"] is False
+
+
+def test_nan_rag_scores_count_as_zero(monkeypatch):
+    async def nan(*a, **k):
+        return float("nan")
+
+    async def fake_run_agent(question):
+        return {"answer": "A", "contexts": ["c"], "route": "rag", "sources": []}
+
+    monkeypatch.setattr(rag_eval, "run_agent", fake_run_agent)
+    names = ("faithfulness", "context_precision", "context_recall", "answer_relevancy")
+    for name in names:
+        monkeypatch.setattr(rag_eval, f"score_{name}", nan)
+    scores = asyncio.run(rag_eval.eval_rag_query(
+        None, {"id": "x", "question": "q", "ground_truth": "g"}))
+    assert [scores[name] for name in names] == [0.0] * 4

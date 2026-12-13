@@ -76,7 +76,9 @@ def _ask():
         if result.citations:
             print("  Fuentes:")
             for c in result.citations[:3]:
-                print(f"    [{c['index']}] {c['title']} (sim: {c['similarity']:.2f})")
+                sim = c.get("similarity")  # None en fuentes web
+                origin = "web" if sim is None else f"sim: {sim:.2f}"
+                print(f"    [{c['index']}] {c['title']} ({origin})")
         print()
 
 

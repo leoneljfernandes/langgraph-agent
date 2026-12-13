@@ -73,8 +73,8 @@ class Citation(BaseModel):
 class AskResponse(BaseModel):
     answer: str
     citations: list[Citation] = []
-    route: str = "rag"
-    route_reason: str = ""
+    route: str | None = "rag"  # None si el input guard cortó antes del router
+    route_reason: str | None = ""
     session_id: str | None = None
     trace_id: str | None = None
 

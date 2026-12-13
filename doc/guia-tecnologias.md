@@ -148,7 +148,7 @@ LIMIT match_count;
 - **Umbral de similitud:** el default de la función SQL es `0.7`, pero el código pasa `0.4`. Con `text-embedding-3-small` las similitudes reales suelen ser bajas (0.3–0.6), así que un umbral de 0.7 casi nunca devolvería nada. Elegir el umbral es una decisión empírica: se ajusta mirando evals.
 - **Llamadas síncronas dentro de funciones `async`:** `match_embeddings` y la memoria (cliente `supabase`), y los clasificadores `input_guard`, `router` y `output_guard` (cliente `OpenAI` síncrono), **bloquean el event loop** mientras esperan la red. Los embeddings y `synthesize` ya usan `AsyncOpenAI`.
 - **No hay re-ranking ni búsqueda híbrida:** solo similitud vectorial. Las mejoras típicas son sumar búsqueda léxica (BM25 / `tsvector` de Postgres) o un re-ranker (cross-encoder).
-- **Las tablas no tienen RLS** (*Row Level Security*) en las migraciones, y la función `replace_document` no tiene revocado el `EXECUTE` a `PUBLIC`. El backend usa la clave `service_role`, pero en un proyecto de Supabase en la nube conviene activar RLS y revisar permisos para que la clave `anon` no sirva para leer ni escribir.
+- **Resuelto:** las tablas tienen RLS (*Row Level Security*) activado y sin políticas, y `replace_document` y `match_embeddings` solo las puede ejecutar `service_role` (la clave que usa el backend, que se saltea RLS). La clave `anon` no sirve para leer ni escribir → [migración 20261213000001](../supabase/migrations/20261213000001_idempotent_ingest_hnsw.sql).
 
 ---
 
@@ -604,7 +604,7 @@ flowchart TD
     R -.->|mismo trace_id| TE[Tempo]
 ```
 
-- Hay **un solo `TracerProvider`** de OpenTelemetry ([backend/otel.py](../backend/otel.py)). A Tempo le llega todo por OTLP; LangFuse se cuelga del mismo provider y recibe solo lo del agente ([backend/tracing.py](../backend/tracing.py)). Por eso ambos comparten `trace_id` y LangFuse funciona aunque Tempo esté apagado.
+- Hay **un solo `TracerProvider`** de OpenTelemetry ([backend/otel.py](../backend/otel.py)). A Tempo le llega todo por OTLP; LangFuse se cuelga del mismo provider y recibe solo lo del agente ([backend/tracing.py](../backend/tracing.py)). Por eso ambos comparten `trace_id` y LangFuse funciona aunque Tempo esté apagado. Con LangFuse y OTLP activos a la vez, los prompts y las respuestas también llegan a Tempo.
 - [instrumentation.py](../backend/agent/instrumentation.py) abre el span raíz `agent.run` en `ask` y en el stream (el que usa la UI), y un span `node.<nombre>` por nodo.
 - Con LangFuse activo, el cliente de OpenAI es `langfuse.openai` ([backend/llm.py](../backend/llm.py)): cada llamada queda como una *generation* con tokens y costo. La pregunta y la respuesta se ponen en el span raíz **solo** con LangFuse activo.
 - El `trace_id` vuelve en la respuesta de la API (`done` y `/api/ask`).

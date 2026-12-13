@@ -199,6 +199,13 @@ async def score_answer_relevancy(
 
 # ── Evaluación completa ─────────────────────────────────────
 
+def _score(value: float) -> float:
+    """Redondea un puntaje de RAGAS; NaN cuenta como 0.
+
+    ragas devuelve NaN si no hay nada que verificar; un NaN pasaría cualquier umbral.
+    """
+    return 0.0 if math.isnan(value) else round(value, 4)
+
 async def eval_rag_query(
     llm: Any,
     query: dict,
@@ -256,10 +263,10 @@ async def eval_rag_query(
         "id": query["id"],
         "question": question[:80],
         "route": agent_result["route"],
-        "faithfulness": round(faithfulness, 4),
-        "context_precision": round(precision, 4),
-        "context_recall": round(recall, 4),
-        "answer_relevancy": round(relevancy, 4),
+        "faithfulness": _score(faithfulness),
+        "context_precision": _score(precision),
+        "context_recall": _score(recall),
+        "answer_relevancy": _score(relevancy),
         "chunks_retrieved": len(contexts),
         "retrieval_hit": retrieval_hit,
         "answer_length": len(answer),
@@ -292,9 +299,8 @@ async def eval_web_query(llm: Any, query: dict) -> dict:
     return {
         "id": query["id"],
         "route": result.route,
-        # ragas devuelve NaN si no hay nada que verificar; un NaN pasaría cualquier umbral
-        "faithfulness": 0.0 if math.isnan(faithfulness) else round(faithfulness, 4),
-        "answer_relevancy": 0.0 if math.isnan(relevancy) else round(relevancy, 4),
+        "faithfulness": _score(faithfulness),
+        "answer_relevancy": _score(relevancy),
         "cites_web": any(index in cited for index, _ in web),
         "web_results": len(web),
     }

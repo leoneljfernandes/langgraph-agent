@@ -27,3 +27,9 @@ def test_grafana_password_comes_from_env():
     assert env["GF_SECURITY_ADMIN_PASSWORD"].startswith("${GRAFANA_ADMIN_PASSWORD:?")
     assert env["GF_SECURITY_ADMIN_USER"] == "${GRAFANA_ADMIN_USER:-admin}"
     assert "GRAFANA_ADMIN_PASSWORD=" in (ROOT / ".env.template").read_text().splitlines()
+
+
+def test_monitoring_ports_are_only_published_on_loopback():
+    for name, service in services().items():
+        for port in service.get("ports", []):
+            assert str(port).startswith("127.0.0.1:"), f"{name}: {port}"
