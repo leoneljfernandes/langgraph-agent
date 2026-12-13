@@ -668,6 +668,7 @@ uv sync
 
 # 2. Crear el esquema en Supabase y luego ingerir
 uv run langgraph-agent schema  # imprime las 3 migraciones, en orden
+# pegalas en el SQL Editor de Supabase (no requiere CLI ni login)
 uv run langgraph-agent ingest  # --force para regenerar todo
 
 # 3. Probar
@@ -720,4 +721,14 @@ Las observaciones originales de esta guía y su estado:
 | 12 | Monitoreo | LangFuse no trazaba el chat | Resuelto |
 | 13 | Monitoreo | Sin spans por nodo ni `trace_id` | Resuelto |
 
-Lo que queda abierto está en cada "Para tener en cuenta". Son buenas excusas para seguir profundizando.
+Lo que queda abierto está en cada "Para tener en cuenta". Además, la revisión del plan de mejoras dejó estos pendientes:
+
+| Área | Pendiente |
+|---|---|
+| Ingesta | Si falla la escritura de una página, se saltea el resto de esa fuente |
+| API | Un fallo en `/api/ask` devuelve 500 sin registrar nada en los logs |
+| Evals | Sin `OPENROUTER_API_KEY` terminan en verde sin evaluar; con 4 consultas RAG, un solo fallo baja el *hit rate* del umbral |
+| Dashboards | "Error 5xx" no cuenta fallos a mitad de stream y da `NaN` sin tráfico; el mapa de servicios de Tempo queda vacío; plugin Infinity sin versión fija |
+| MCP | La conexión al servidor no tiene *timeout* |
+
+Son buenas excusas para seguir profundizando.

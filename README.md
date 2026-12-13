@@ -182,9 +182,32 @@ Si ya tenías el proyecto andando antes de estas mejoras, seguí este orden.
 **0. Antes de traer los cambios.**
 
 - Pará Grafana con `docker stop langgraph-agent-grafana`. Así, al arrancar de nuevo, borra solo el dashboard viejo.
+- Pará el backend viejo (`Ctrl+C`, o `pkill -f "langgraph-agent serve"`). Si sigue corriendo, el nuevo falla con `Address already in use`.
 - Si `git status` muestra cambios sin commitear (p. ej. en los compose, en `infra/monitoring/` o una carpeta `doc/` sin trackear), guardalos con `git stash push -u` antes del merge; si no, git puede negarse a fusionar. Borrá el stash recién cuando confirmes que no te falta nada.
 
-**1. Base de datos (obligatorio).** En el SQL Editor de Supabase ejecutá **solo** `supabase/migrations/20261213000001_idempotent_ingest_hnsw.sql` (una vez; las dos primeras ya están aplicadas). En un proyecto enlazado con la CLI (`supabase link`) usá `npx supabase db push --remote` en lugar del SQL Editor: aplicarla a mano desincroniza el historial de migraciones. Si las dos primeras las aplicaste a mano, antes de `db push` marcalas con `npx supabase migration repair 20250101000001 20250101000002 --status applied --remote` (sin `--remote`, la CLI actúa sobre la base local). Con Supabase local: `npx supabase migration up` (no uses `db reset`, borra tus datos). La migración elimina los documentos duplicados por URL y cambia el índice a `hnsw`. También activa RLS en las cuatro tablas y deja las funciones ejecutables solo por `service_role`.
+**1. Base de datos (obligatorio).** Falta una sola migración: `supabase/migrations/20261213000001_idempotent_ingest_hnsw.sql` (las dos primeras ya están aplicadas). Elimina los documentos duplicados por URL, cambia el índice a `hnsw`, activa RLS en las cuatro tablas y deja las funciones ejecutables solo por `service_role`.
+
+*Opción A: SQL Editor (no necesita CLI ni iniciar sesión).* En el panel de Supabase abrí **SQL Editor**, pegá el archivo completo y tocá **Run** (una sola vez; el aviso de operaciones destructivas es esperable). Para verificar, esta consulta tiene que devolver `1`, `1` y `true`:
+
+```sql
+select
+  (select count(*) from information_schema.columns
+    where table_name = 'documents' and column_name = 'content_hash') as content_hash,
+  (select count(*) from pg_proc where proname = 'replace_document') as replace_document,
+  (select indexdef ilike '%hnsw%' from pg_indexes
+    where indexname = 'idx_embeddings_vector') as usa_hnsw;
+```
+
+*Opción B: CLI, en un proyecto enlazado (`supabase link`).* La CLI se usa con `npx` (no hay un comando `supabase` global) y necesita `npx supabase login`, o un token de **Account → Access Tokens** en la variable `SUPABASE_ACCESS_TOKEN`:
+
+```bash
+npx supabase migration list --remote   # qué figura como aplicado
+npx supabase db push --remote          # sin --remote actúa sobre la base local
+```
+
+Si las dos primeras las aplicaste a mano, antes de `db push` marcalas con `npx supabase migration repair 20250101000001 20250101000002 --status applied --remote`. Si usaste la opción A y más adelante pasás a `db push`, marcá las tres (agregando `20261213000001` a ese comando).
+
+Con Supabase local: `npx supabase migration up` (no uses `db reset`, borra tus datos).
 
 **2. Re-ingerir.** `uv sync && uv run langgraph-agent ingest`. Los documentos viejos no tienen hash, así que se regeneran todos con el chunker nuevo (consume créditos).
 
@@ -351,6 +374,8 @@ uv run python tests/eval_runner.py --rag-only      # RAGAS (~2 min, requiere la 
 |---|---|
 | El chat responde siempre "No encontré información relevante…" | No se corrió `ingest`, o la base apunta a otro proyecto de Supabase |
 | `ingest` falla con `content_hash` o `replace_document` | Falta aplicar la migración `20261213000001_idempotent_ingest_hnsw.sql` |
+| `[Errno 98] Address already in use` al levantar el backend | Otro backend sigue en el puerto 8000: `pkill -f "langgraph-agent serve"` |
+| `supabase: command not found` o `Access token not provided` | Usá `npx supabase …` e iniciá sesión con `npx supabase login`, o aplicá la migración desde el SQL Editor |
 | `permission denied for table …` | Falta aplicar la migración `20250101000002_permissions.sql` |
 | Banner "No se pudo conectar" / HTTP 502 en `/api/chat` | El backend no está corriendo, o `BACKEND_URL` en `frontend/.env.local` no apunta a él |
 | `422` al preguntar | La pregunta tiene menos de 10 o más de 2000 caracteres |
@@ -358,5 +383,15 @@ uv run python tests/eval_runner.py --rag-only      # RAGAS (~2 min, requiere la 
 | Errores de exportación a `localhost:4317` | Tenés `OTEL_EXPORTER_OTLP_ENDPOINT` definido pero Tempo no está levantado: levantá el stack del paso 9 o quitá la variable |
 | `[mcp] Error al conectar web-search` | Falló el subproceso de búsqueda web. Probalo aislado con `uv run python -m backend.mcp.servers.web_search` |
 | Puerto 3000 ocupado | Lo usa otro proceso: `npm run dev -- -p 3002` |
+
+### Limitaciones conocidas
+
+Pendientes que no bloquean el uso:
+
+- **Ingesta:** si falla la escritura de una página, se saltea el resto de esa fuente. Revisá la salida de `ingest`.
+- **API:** un fallo en `/api/ask` devuelve 500 sin registrar nada en los logs.
+- **Evals:** sin `OPENROUTER_API_KEY` las baterías terminan con exit 0 sin evaluar nada. Con solo 4 consultas RAG, un único fallo de recuperación deja el *hit rate* bajo el umbral.
+- **Dashboards:** el panel "Error 5xx" no cuenta los fallos a mitad de un stream y muestra `NaN` sin tráfico; los paneles de mapa de servicios de Tempo quedan vacíos (no hay `metrics_generator`); la versión del plugin Infinity no está fijada.
+- **MCP:** la conexión al servidor no tiene *timeout*.
 
 El esquema SQL está en `supabase/migrations/`. Detalles del frontend en [frontend/README.md](frontend/README.md) y de la arquitectura en [ARCHITECTURE.md](ARCHITECTURE.md).
