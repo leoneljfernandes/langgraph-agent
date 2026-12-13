@@ -45,7 +45,7 @@ flowchart LR
 
 1. **Entrada.** El frontend envía `POST /api/ask/stream` con `question` (10–2000 caracteres) y un `session_id`. En el navegador pasa por un proxy de Next.js (`/api/chat`) que evita CORS.
 2. **Memoria.** Si hay `session_id`, el backend carga el historial desde la tabla `conversations` de Supabase y lo inyecta en el estado. Al terminar, guarda el intercambio. LangGraph además usa un `MemorySaver` (en memoria del proceso) con `thread_id = session_id`.
-3. **Grafo.** El estado compartido (`AgentState`) pasa por los nodos descritos abajo. Con la ruta `both`, `rag_tool` y `web_search` se ejecutan **en paralelo** y confluyen en `gather`.
+3. **Grafo.** El estado compartido (`AgentState`) pasa por los nodos descritos abajo. Con la ruta `both`, `rag_tool` y `web_search` se ejecutan **en paralelo** y confluyen en `gather`; por eso ambos devuelven solo las claves que modifican (dos nodos de un mismo paso no pueden escribir el mismo canal).
 4. **Streaming.** El endpoint traduce los eventos del grafo a SSE:
 
    | Evento | Payload |
@@ -66,7 +66,7 @@ flowchart LR
 | `router` | `nodes/router.py` | Un LLM decide la ruta: `rag` (conceptos y documentación), `web` (información actual) o `both`. Cualquier valor inesperado cae en `rag` |
 | `rag_tool` | `nodes/rag_tool.py` | Embebe la pregunta, busca en pgvector (`match_embeddings`) y arma las citas (`index`, `title`, `source_url`, `snippet`, `similarity`) |
 | `web_search` | `nodes/web_search.py` | Llama a la herramienta `web_search` del servidor MCP (hasta 5 resultados) y parsea título, extracto y URL |
-| `gather` | `nodes/gather.py` | Fusiona fragmentos RAG, resultados web y los últimos 6 mensajes del historial en un único contexto |
+| `gather` | `nodes/gather.py` | Fusiona fragmentos RAG, resultados web y los últimos 6 mensajes del historial en un único contexto. Numera las fuentes web a continuación de las de RAG y las agrega a las citas (`kind: "web"`, sin puntaje de similitud) |
 | `synthesize` | `nodes/synthesize.py` | Genera la respuesta en streaming con reglas estrictas: usar solo el contexto, citar cada afirmación técnica `[N]` y decir explícitamente cuando no hay información. Sin contexto ni historial responde sin llamar al LLM |
 | `output_guard` | `nodes/output_guard.py` | Verifica la respuesta antes de entregarla (ver Guardrails) |
 
