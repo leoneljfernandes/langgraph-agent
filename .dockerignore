@@ -1,0 +1,13 @@
+# Secretos (la plantilla sí se copia)
+**/.env
+**/.env.*
+!**/.env.template
+
+# Entornos, dependencias y artefactos locales
+**/.git
+**/.venv
+**/node_modules
+**/__pycache__
+frontend/.next
+.superpowers
+.codegraph

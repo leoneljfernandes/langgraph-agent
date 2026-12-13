@@ -5,7 +5,7 @@
 #     --build-arg SERVER_MODULE=backend.mcp.servers.web_search \
 #     -t langgraph-agent-web-search .
 #
-#   docker run -p 8100:8000 langgraph-agent-web-search
+#   docker run -p 127.0.0.1:8100:8000 langgraph-agent-web-search
 
 FROM python:3.12-slim
 
@@ -24,4 +24,4 @@ ENV SERVER_MODULE=${SERVER_MODULE}
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "uv run python -m ${SERVER_MODULE} --transport streamable-http --host 0.0.0.0 --port 8000"]
+CMD ["sh", "-c", "uv run --no-sync python -m ${SERVER_MODULE} --transport streamable-http --host 0.0.0.0 --port 8000"]

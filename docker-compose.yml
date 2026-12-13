@@ -20,5 +20,5 @@ services:
         SERVER_MODULE: backend.mcp.servers.web_search
     container_name: langgraph-agent-web-search
     ports:
-      - "8100:8000"
+      - "127.0.0.1:8100:8000"
     restart: unless-stopped
