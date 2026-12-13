@@ -16,7 +16,10 @@ OPENROUTER_CHAT_MODEL=openai/gpt-4o-mini
 # === LangFuse (opcional) ===
 LANGFUSE_PUBLIC_KEY=
 LANGFUSE_SECRET_KEY=
-LANGFUSE_HOST=http://localhost:3000
+LANGFUSE_BASE_URL=https://us.cloud.langfuse.com
+
+# === Grafana (requerida solo para docker-compose.monitoring.yml) ===
+GRAFANA_ADMIN_PASSWORD=
 ```
 
 El archivo `.env` está en `.gitignore` y **no se sube al repo**.

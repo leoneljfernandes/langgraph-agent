@@ -1,55 +1,21 @@
 # Observability Stack — LangGraph-Agent
 #
-# LangFuse + Grafana + Prometheus + Tempo + Loki
+# Grafana + Prometheus + Tempo + Loki (el tracing de LLM va a LangFuse Cloud)
 #
-# Uso:
+# Uso (requiere GRAFANA_ADMIN_PASSWORD en el .env de la raíz):
 #   docker compose -f docker-compose.monitoring.yml up -d
 #   docker compose -f docker-compose.monitoring.yml logs -f
 #   docker compose -f docker-compose.monitoring.yml down
 #
 # Accesos:
-#   Grafana:  http://localhost:3001  (admin/admin)
-#   LangFuse: http://localhost:3000
+#   Grafana:  http://localhost:3001  (GRAFANA_ADMIN_USER / GRAFANA_ADMIN_PASSWORD)
 #   Prometheus: http://localhost:9091
 
 services:
 
-  # ── LangFuse (self-hosted LLM tracing) ────────────────────
-  langfuse-db:
-    image: postgres:16-alpine
-    container_name: langfuse-db
-    environment:
-      POSTGRES_USER: langfuse
-      POSTGRES_PASSWORD: langfuse
-      POSTGRES_DB: langfuse
-    volumes:
-      - langfuse-pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U langfuse"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-    restart: unless-stopped
-
-  langfuse:
-    image: ghcr.io/langfuse/langfuse:latest
-    container_name: langfuse
-    depends_on:
-      langfuse-db:
-        condition: service_healthy
-    ports:
-      - "3000:3000"
-    environment:
-      DATABASE_URL: postgresql://langfuse:langfuse@langfuse-db:5432/langfuse
-      NEXTAUTH_SECRET: langgraph-agent-dev-secret
-      NEXTAUTH_URL: http://localhost:3000
-      SALT: langgraph-agent-dev-salt
-      LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES: "false"
-    restart: unless-stopped
-
   # ── Prometheus (metrics) ──────────────────────────────────
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.15.0
     container_name: langgraph-agent-prometheus
     ports:
       - "9091:9090"
@@ -81,7 +47,7 @@ services:
 
   # ── Loki (log aggregation) ────────────────────────────────
   loki:
-    image: grafana/loki:latest
+    image: grafana/loki:3.7.8
     container_name: langgraph-agent-loki
     ports:
       - "3100:3100"
@@ -94,13 +60,13 @@ services:
 
   # ── Grafana (dashboards) ──────────────────────────────────
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:13.2.3
     container_name: langgraph-agent-grafana
     ports:
       - "3001:3000"
     environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Definí GRAFANA_ADMIN_PASSWORD en .env}
       GF_INSTALL_PLUGINS: ""
     volumes:
       - ./infra/monitoring/grafana/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro,z
@@ -115,7 +81,6 @@ services:
 
 
 volumes:
-  langfuse-pgdata:
   prometheus-data:
   tempo-data:
   loki-data:

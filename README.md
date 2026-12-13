@@ -140,7 +140,7 @@ Se corren con `uv run pytest` y `cd frontend && npm test`.
 
 | Herramienta | Qué cubre | Estado |
 |---|---|---|
-| **LangFuse** | Trazas de LLM con `@observe` sobre el pipeline del agente y el RAG (embedding, búsqueda vectorial). Se activa solo si hay `LANGFUSE_*` en el `.env` | Implementado |
+| **LangFuse** | Trazas de LLM con `@observe` sobre el pipeline del agente y el RAG (embedding, búsqueda vectorial). Usa LangFuse Cloud y se activa solo si hay `LANGFUSE_*` en el `.env` | Implementado |
 | **OpenTelemetry → Tempo** | Un span por request HTTP (instrumentación automática de FastAPI). Se activa solo si definís `OTEL_EXPORTER_OTLP_ENDPOINT` (p. ej. `http://localhost:4317`) | Implementado (sin spans por nodo del grafo) |
 | **Streaming SSE** | `node_start` / `node_end` muestran al usuario en vivo qué está haciendo el agente | Implementado |
 | **Prometheus + Grafana** | El backend expone `GET /metrics`: `http_requests_total` (por status), `http_request_duration_seconds` (buckets hasta 60 s, pensados para SSE), `http_requests_active` y `llm_token_usage_total{node,type}` (tokens de `router`, `input_guard`, `synthesize` y `output_guard`). Alimentan el dashboard *LangGraph-Agent Performance* y las alertas `AgentDown`, `HighLatency`, `HighErrorRate`, `High4xxRate`, `NoTraffic` | Implementado |
@@ -148,11 +148,10 @@ Se corren con `uv run pytest` y `cd frontend && npm test`.
 
 Prometheus usa `host.docker.internal` para scrapear el backend del host (en Linux lo resuelve el `extra_hosts` del compose).
 
-El stack se levanta con `docker compose -f docker-compose.monitoring.yml up -d`.
+El stack local (Grafana, Prometheus, Tempo y Loki) se levanta con `docker compose -f docker-compose.monitoring.yml up -d`. Antes hay que definir `GRAFANA_ADMIN_PASSWORD` en el `.env` de la raíz (`GRAFANA_ADMIN_USER` es opcional, por defecto `admin`).
 
 | Servicio | Puerto local |
 |---|---|
-| LangFuse | 3000 (choca con `npm run dev`; correr el frontend con `-p 3002`) |
 | Grafana | 3001 |
 | Prometheus | 9091 |
 | Tempo (OTLP gRPC) | 4317 |
@@ -262,11 +261,17 @@ Las preguntas deben tener al menos 10 caracteres. Recargá la página: el histor
 
 ### 9. Opcional: observabilidad
 
+Para ver trazas de LLM en LangFuse, creá un proyecto en [LangFuse Cloud](https://us.cloud.langfuse.com), copiá sus claves a `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` en el `.env`, ajustá `LANGFUSE_BASE_URL` a tu región y reiniciá el backend.
+
+El resto corre en local. Definí `GRAFANA_ADMIN_PASSWORD` en el `.env` y levantá el stack:
+
 ```bash
-docker compose -f docker-compose.monitoring.yml up -d
+docker compose -f docker-compose.monitoring.yml up -d --remove-orphans
 ```
 
-Levanta LangFuse, Prometheus, Grafana, Tempo y Loki (puertos en la tabla de [Observabilidad](#observabilidad)). Para ver trazas en LangFuse, creá un proyecto en `http://localhost:3000`, copiá sus claves a `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` en el `.env` y reiniciá el backend. Para el resto, agregá al `.env` `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317` (trazas en Tempo) y `LOKI_URL=http://localhost:3100` (logs en Loki) y reiniciá el backend. Todo se ve en Grafana (`http://localhost:3001`) y las métricas en `http://localhost:8000/metrics`. Si LangFuse ocupa el puerto 3000, levantá el frontend con `npm run dev -- -p 3002`.
+Levanta Prometheus, Grafana, Tempo y Loki (puertos en la tabla de [Observabilidad](#observabilidad)). Agregá al `.env` `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317` (trazas en Tempo) y `LOKI_URL=http://localhost:3100` (logs en Loki) y reiniciá el backend. Todo se ve en Grafana (`http://localhost:3001`) y las métricas en `http://localhost:8000/metrics`.
+
+Grafana solo toma la contraseña del `.env` al crear su volumen. Si ya tenías el stack levantado, cambiala con `docker exec -it langgraph-agent-grafana grafana cli admin reset-admin-password <nueva>`.
 
 ### 10. Tests y evals
 
@@ -289,6 +294,6 @@ uv run python tests/eval_runner.py --rag-only      # RAGAS (~2 min, requiere la 
 | `GET / 404` en el log del backend | Es normal: la API no tiene ruta en `/`. La interfaz está en el puerto 3000 |
 | Errores de exportación a `localhost:4317` | Tenés `OTEL_EXPORTER_OTLP_ENDPOINT` definido pero Tempo no está levantado: levantá el stack del paso 9 o quitá la variable |
 | `[mcp] Error al conectar web-search` | Falló el subproceso de búsqueda web. Probalo aislado con `uv run python -m backend.mcp.servers.web_search` |
-| Puerto 3000 ocupado | Lo usa LangFuse si levantaste el stack de monitoreo: `npm run dev -- -p 3002` |
+| Puerto 3000 ocupado | Lo usa otro proceso: `npm run dev -- -p 3002` |
 
 El esquema SQL está en `supabase/migrations/`. Detalles del frontend en [frontend/README.md](frontend/README.md) y de la arquitectura en [ARCHITECTURE.md](ARCHITECTURE.md).
