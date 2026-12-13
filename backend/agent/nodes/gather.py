@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from backend.agent.state import AgentState
+from backend.guardrails.web_content import UNTRUSTED_TAG
 
 
 def build_citations(chunks: list[dict], web_results: list[dict]) -> list[dict]:
@@ -52,7 +53,12 @@ async def gather_node(state: AgentState) -> AgentState:
         title = r.get("title", "Sin título")
         snippet = r.get("snippet", "")
         url = r.get("url", "")
-        parts.append(f"Fragmento {i} (web): {title}\n{snippet}\n\nFuente: [{i}] {title} ({url})")
+        # Todo lo que viene de la web (título y URL incluidos) va dentro del bloque.
+        parts.append(
+            f"<{UNTRUSTED_TAG}>\n"
+            f"Fragmento {i} (web): {title}\n{snippet}\n\nFuente: [{i}] {title} ({url})\n"
+            f"</{UNTRUSTED_TAG}>"
+        )
 
     context = "\n---\n".join(parts) if parts else ""
 
