@@ -266,8 +266,10 @@ Para ver trazas de LLM en LangFuse, creá un proyecto en [LangFuse Cloud](https:
 El resto corre en local. Definí `GRAFANA_ADMIN_PASSWORD` en el `.env` y levantá el stack:
 
 ```bash
-docker compose -f docker-compose.monitoring.yml up -d --remove-orphans
+docker compose -f docker-compose.monitoring.yml up -d
 ```
+
+Si venís de una versión con LangFuse local, borrá sus contenedores por nombre con `docker rm -f langfuse langfuse-db`. No uses `--remove-orphans`: los dos archivos compose comparten el proyecto y también borraría el contenedor de web-search de `docker-compose.yml`.
 
 Levanta Prometheus, Grafana, Tempo y Loki (puertos en la tabla de [Observabilidad](#observabilidad)). Agregá al `.env` `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317` (trazas en Tempo) y `LOKI_URL=http://localhost:3100` (logs en Loki) y reiniciá el backend. Todo se ve en Grafana (`http://localhost:3001`) y las métricas en `http://localhost:8000/metrics`.
 
