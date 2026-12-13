@@ -55,6 +55,12 @@ def _no_real_telemetry(monkeypatch):
     monkeypatch.setattr(otel, "OTLP_ENDPOINT", "")
 
 
+@pytest.fixture(autouse=True)
+def _annotate_guard_mode(monkeypatch):
+    """La suite no depende de OUTPUT_GUARD_MODE del .env; quien pruebe verify lo fija."""
+    monkeypatch.setattr(settings, "output_guard_mode", "annotate")
+
+
 @pytest.fixture(scope="session")
 def _span_exporter() -> InMemorySpanExporter:
     """Exporter en memoria colgado del provider global, una vez por sesión.

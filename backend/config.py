@@ -74,7 +74,7 @@ class Settings:
 
     # ── Guardrails ────────────────────────────────────────────
     # "annotate": los tokens salen en vivo y la advertencia se agrega al final.
-    # "verify": el stream no manda tokens; la respuesta llega entera y ya revisada.
+    # "verify": el stream no manda tokens; la respuesta llega entera, después del output guard.
     output_guard_mode: Literal["annotate", "verify"] = field(
         default_factory=_output_guard_mode
     )
