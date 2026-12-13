@@ -12,8 +12,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend.agent import ask
 from backend.agent.graph import agent
 from backend.agent.nodes import input_guard, output_guard, rag_tool, router, synthesize, web_search
+from backend.agent.state import AgentState, initial_state
 from tests.test_stream import FakeOpenAI, base_state
 
 CHUNKS = [{"id": "c1", "title": "StateGraph docs", "source_url": "https://docs.example/sg",
@@ -84,3 +86,25 @@ def test_web_results_become_numbered_citations(stub_services, monkeypatch):
 def test_web_only_has_citations_starting_at_one(stub_services, monkeypatch):
     out = run("web", monkeypatch)
     assert [c["index"] for c in out["citations"]] == [1]
+
+
+def test_graph_has_no_checkpointer():
+    assert agent.checkpointer is None
+
+
+def test_initial_state_has_every_field():
+    assert set(initial_state("q", None, []).keys()) == set(AgentState.__annotations__)
+
+
+def test_initial_state_keeps_arguments():
+    history = [{"role": "user", "content": "hola"}]
+    state = initial_state("q", "s1", history, trace_id="abc")
+    assert (state["question"], state["session_id"], state["trace_id"]) == ("q", "s1", "abc")
+    assert state["conversation_history"] == history
+
+
+def test_ask_runs_graph_without_thread_id(stub_services, monkeypatch):
+    monkeypatch.setattr(router, "_get_client", lambda: FakeRouterClient("rag"))
+    result = asyncio.run(ask("¿Qué es StateGraph?"))
+    assert "Respuesta [1]" in result.answer
+    assert result.route == "rag" and result.chunks_count == 1

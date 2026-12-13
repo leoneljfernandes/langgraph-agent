@@ -10,7 +10,7 @@ from langgraph.graph import END, StateGraph
 
 from backend.agent import stream as stream_mod
 from backend.agent.nodes import synthesize as synth_mod
-from backend.agent.state import AgentState
+from backend.agent.state import AgentState, initial_state
 
 
 def parse(raw: list[str]) -> list[tuple[str, dict]]:
@@ -29,12 +29,7 @@ def run_stream(graph, state):
 
 
 def base_state(question="¿Qué es StateGraph?", session_id="s1") -> AgentState:
-    return {
-        "question": question, "session_id": session_id, "guard_blocked": False,
-        "guard_reason": None, "guard_verdict": None, "route": None, "route_reason": None,
-        "retrieved_chunks": [], "web_results": [], "context": "ctx", "conversation_history": [],
-        "response": "", "citations": [], "hallucination_warning": None, "trace_id": None,
-    }
+    return initial_state(question, session_id, []) | {"context": "ctx"}
 
 
 class FakeOpenAI:

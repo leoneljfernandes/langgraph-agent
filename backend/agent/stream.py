@@ -31,7 +31,7 @@ _NODE_LABELS = {
 async def stream_agent_events(
     agent: StateGraph,
     initial_state: AgentState,
-    config: dict,
+    config: dict | None = None,
 ) -> AsyncGenerator[str, None]:
     """Genera eventos SSE durante la ejecución del grafo.
 

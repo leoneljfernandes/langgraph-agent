@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from backend.agent.graph import agent
-from backend.agent.state import AgentState
+from backend.agent.state import initial_state
 from backend.memory import load_history, save_exchange
 from backend.tracing import observe_if_enabled as observe
 
@@ -32,31 +32,10 @@ async def ask(question: str, session_id: str | None = None) -> AgentResult:
     if session_id:
         history = await load_history(session_id)
 
-    # 2. Estado inicial
-    initial_state: AgentState = {
-        "question": question,
-        "session_id": session_id,
-        "guard_blocked": False,
-        "guard_reason": None,
-        "guard_verdict": None,
-        "route": None,
-        "route_reason": None,
-        "retrieved_chunks": [],
-        "web_results": [],
-        "context": "",
-        "conversation_history": history,
-        "response": "",
-        "citations": [],
-        "hallucination_warning": None,
-        "trace_id": None,
-    }
+    # 2. Ejecutar el grafo
+    result = await agent.ainvoke(initial_state(question, session_id, history))
 
-    # 3. Ejecutar el grafo
-    # Usamos un thread_id para que LangGraph persista el estado
-    config = {"configurable": {"thread_id": session_id or "default"}}
-    result = await agent.ainvoke(initial_state, config=config)
-
-    # 4. Guardar en memoria
+    # 3. Guardar en memoria
     if session_id:
         await save_exchange(
             session_id,

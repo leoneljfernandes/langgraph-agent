@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from backend.agent import ask as agent_ask, AgentResult
 from backend.agent.graph import agent
-from backend.agent.state import AgentState
+from backend.agent.state import initial_state
 from backend.agent.stream import stream_agent_events
 from backend.memory import load_history
 from backend.tracing import init_langfuse
@@ -120,28 +120,10 @@ async def ask_stream_endpoint(req: AskRequest):
     if req.session_id:
         history = await load_history(req.session_id)
 
-    initial_state: AgentState = {
-        "question": req.question,
-        "session_id": req.session_id,
-        "guard_blocked": False,
-        "guard_reason": None,
-        "guard_verdict": None,
-        "route": None,
-        "route_reason": None,
-        "retrieved_chunks": [],
-        "web_results": [],
-        "context": "",
-        "conversation_history": history,
-        "response": "",
-        "citations": [],
-        "hallucination_warning": None,
-        "trace_id": None,
-    }
-
-    config = {"configurable": {"thread_id": req.session_id or "default"}}
+    state = initial_state(req.question, req.session_id, history)
 
     return StreamingResponse(
-        stream_agent_events(agent, initial_state, config),
+        stream_agent_events(agent, state),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

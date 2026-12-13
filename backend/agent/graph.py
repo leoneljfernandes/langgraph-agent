@@ -9,7 +9,6 @@ Flujo:
 from __future__ import annotations
 
 from langgraph.graph import StateGraph, END
-from langgraph.checkpoint.memory import MemorySaver
 
 from backend.agent.state import AgentState, Route
 from backend.agent.nodes.input_guard import input_guard_node
@@ -105,11 +104,11 @@ def build_agent() -> StateGraph:
     builder.add_edge("synthesize", "output_guard")
     builder.add_edge("output_guard", END)
 
-    # ── Checkpointer para memoria ────────────────────────────
-    memory = MemorySaver()
-
     # ── Compilar ─────────────────────────────────────────────
-    graph = builder.compile(checkpointer=memory)
+    # Sin checkpointer: cada ejecución recibe un estado inicial completo.
+    # La memoria entre turnos vive en la base: load_history la carga en
+    # conversation_history y save_exchange guarda el intercambio.
+    graph = builder.compile()
 
     return graph
 

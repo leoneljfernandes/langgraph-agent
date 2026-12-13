@@ -41,3 +41,29 @@ class AgentState(TypedDict):
 
     # Tracing
     trace_id: str | None
+
+
+def initial_state(
+    question: str,
+    session_id: str | None,
+    history: list[dict],
+    trace_id: str | None = None,
+) -> AgentState:
+    """Estado de entrada del grafo. Único lugar donde se arma."""
+    return {
+        "question": question,
+        "session_id": session_id,
+        "guard_blocked": False,
+        "guard_reason": None,
+        "guard_verdict": None,
+        "route": None,
+        "route_reason": None,
+        "retrieved_chunks": [],
+        "web_results": [],
+        "context": "",
+        "conversation_history": history,
+        "response": "",
+        "citations": [],
+        "hallucination_warning": None,
+        "trace_id": trace_id,
+    }
