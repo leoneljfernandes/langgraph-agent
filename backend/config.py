@@ -57,6 +57,12 @@ class Settings:
             "OPENROUTER_CHAT_MODEL", "openai/gpt-4o-mini"
         )
     )
+    # Juez de las evals RAGAS, distinto del generador para no autoevaluarse.
+    # `or` y no el default de getenv: la CI puede definir la variable vacía.
+    eval_judge_model: str = field(
+        default_factory=lambda: os.getenv("EVAL_JUDGE_MODEL")
+        or "anthropic/claude-haiku-5.5"
+    )
 
     # ── LangFuse ──────────────────────────────────────────────
     langfuse_public_key: str = field(

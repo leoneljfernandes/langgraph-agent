@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 
 from backend.agent import AgentResult, ask
 from backend.agent.nodes import input_guard, output_guard, router
 from backend.agent.nodes.output_guard import HALLUCINATION_NOTE_MARKER
-from tests import rag_eval
+from backend.config import Settings, settings
+from backend.guardrails.output import SOURCES_BLOCK_MARKER, ensure_citations
+from tests import eval_runner, rag_eval
 from tests.test_graph_routes import CHUNK, FakeRouterClient, stub_services  # noqa: F401
 
 
@@ -80,3 +83,86 @@ def test_eval_result_reports_the_route(route, stub_services, monkeypatch):  # no
     scores = asyncio.run(rag_eval.eval_rag_query(
         None, {"id": "x", "question": "¿Qué es StateGraph?", "ground_truth": "g"}))
     assert scores["route"] == route and scores["chunks_retrieved"] >= 1
+
+
+def test_run_agent_drops_the_appended_sources_block(monkeypatch):
+    cites = [{"index": 1, "title": "Docs"}]
+    answer = ensure_citations("Texto del modelo", cites, [CHUNK])
+    assert answer != "Texto del modelo" and SOURCES_BLOCK_MARKER in answer
+    monkeypatch.setattr(rag_eval, "agent_ask", fake_ask_returning(
+        AgentResult(answer=answer + HALLUCINATION_NOTE_MARKER + " x", contexts=["c1"])))
+    assert asyncio.run(rag_eval.run_agent("q"))["answer"] == "Texto del modelo"
+
+
+# ── Juez distinto del generador ─────────────────────────────
+
+@pytest.fixture
+def judge_setup(monkeypatch):
+    """_init_ragas sin .env, sin red y sin la telemetría de ragas."""
+    import ragas.llms.base
+
+    monkeypatch.setattr(ragas.llms.base, "track", lambda *a, **k: None)
+    monkeypatch.setattr(settings, "openrouter_api_key", "test-key")
+    monkeypatch.setattr(settings, "chat_model", "openai/gpt-4o-mini")
+    monkeypatch.setattr(settings, "eval_judge_model", "anthropic/claude-haiku-5.5")
+
+
+def test_ragas_judge_is_not_the_generator(judge_setup, monkeypatch):
+    seen = []
+    real = rag_eval.llm_factory
+
+    def spy(*args, **kwargs):
+        seen.append((args, kwargs))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(rag_eval, "llm_factory", spy)
+    rag_eval._init_ragas()
+    assert seen[0][0][0] == settings.eval_judge_model != settings.chat_model
+
+
+def test_claude_judge_is_called_without_sampling_params(judge_setup):
+    llm, _ = rag_eval._init_ragas()
+    params = llm._map_provider_params()
+    assert "temperature" not in params and "top_p" not in params
+    assert params["max_tokens"] == 4096
+
+
+def test_other_judges_keep_the_deterministic_defaults(judge_setup, monkeypatch):
+    monkeypatch.setattr(settings, "eval_judge_model", "openai/gpt-4o")
+    llm, _ = rag_eval._init_ragas()
+    assert llm._map_provider_params()["temperature"] == 0.01
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_judge_model_default(value, monkeypatch):
+    # La CI define la variable vacía cuando no está configurada en el repo
+    monkeypatch.delenv("EVAL_JUDGE_MODEL", raising=False)
+    if value is not None:
+        monkeypatch.setenv("EVAL_JUDGE_MODEL", value)
+    assert Settings().eval_judge_model == "anthropic/claude-haiku-5.5"
+
+
+def test_judge_model_from_env(monkeypatch):
+    monkeypatch.setenv("EVAL_JUDGE_MODEL", "openai/gpt-4o")
+    assert Settings().eval_judge_model == "openai/gpt-4o"
+
+
+def _assert_names_both(report: dict):
+    assert report["generator_model"] == settings.chat_model
+    assert report["judge_model"] == settings.eval_judge_model
+
+
+def test_json_report_names_both_models(judge_setup, capsys):
+    rag_eval.print_json_report([], 1.0)
+    _assert_names_both(json.loads(capsys.readouterr().out))
+    _assert_names_both(eval_runner.build_json_report([], [], [], 1.0))
+
+
+def test_text_report_names_both_models(judge_setup, capsys):
+    result = {"id": "x", "faithfulness": 1.0, "context_precision": 1.0,
+              "context_recall": 1.0, "answer_relevancy": 1.0}
+    for printer in (lambda: rag_eval.print_summary([result], 1.0),
+                    lambda: eval_runner.print_full_report([], [], [result], 1.0)):
+        printer()
+        out = capsys.readouterr().out
+        assert settings.chat_model in out and settings.eval_judge_model in out

@@ -288,6 +288,9 @@ def print_full_report(
     print("  📊 DOC-AGENT — Reporte completo de evaluación")
     print("=" * 70)
     print()
+    print(f"  Generador: {settings.chat_model}")
+    print(f"  Juez:      {settings.eval_judge_model}")
+    print()
 
     print_guardrail_summary(guard_results)
     print_router_summary(router_results)
@@ -335,6 +338,8 @@ def build_json_report(
         "pipeline": "langgraph-agent-eval",
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "elapsed_seconds": round(elapsed, 2),
+        "generator_model": settings.chat_model,
+        "judge_model": settings.eval_judge_model,
         "guardrails": {
             "results": guard_results,
             "summary": compute_guardrail_summary(guard_results),

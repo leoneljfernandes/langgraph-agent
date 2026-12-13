@@ -38,6 +38,10 @@ ok|safe
 warning|Se menciona "StateGraph tiene 3 métodos" pero el contexto solo habla de 2"""
 
 
+# Encabezado del bloque de fuentes que agrega ensure_citations (las evals lo recortan)
+SOURCES_BLOCK_MARKER = "\n\n---\n**Fuentes:**\n"
+
+
 def _get_client() -> OpenAI:
     return openai_client()
 
@@ -108,6 +112,6 @@ def ensure_citations(
                 f"[{c['index']}] {c['title']}"
                 for c in citations[:5]
             )
-            response += f"\n\n---\n**Fuentes:**\n{source_list}"
+            response += f"{SOURCES_BLOCK_MARKER}{source_list}"
 
     return response

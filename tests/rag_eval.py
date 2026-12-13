@@ -40,18 +40,26 @@ from ragas.metrics.collections import (
 from backend.agent import ask as agent_ask
 from backend.agent.nodes.output_guard import HALLUCINATION_NOTE_MARKER
 from backend.config import settings
+from backend.guardrails.output import SOURCES_BLOCK_MARKER
 from backend.tracing import init_telemetry
 
 
 # ── Inicialización RAGAS ────────────────────────────────────
 
 def _init_ragas():
-    """Inicializa LLM y embeddings de RAGAS vía OpenRouter."""
+    """Inicializa el LLM juez de RAGAS vía OpenRouter."""
     client = OpenAI(
         api_key=settings.openrouter_api_key,
         base_url=settings.openrouter_base_url,
     )
-    llm = llm_factory(settings.chat_model, client=client)
+    model = settings.eval_judge_model
+    # max_tokens: con los 1024 por defecto, el veredicto de una respuesta larga se trunca
+    llm = llm_factory(model, client=client, max_tokens=4096)
+    if model.startswith("anthropic/"):
+        # Claude no admite temperature ni top_p, y ragas los manda por defecto
+        # cuando el provider es "openai" (el caso de OpenRouter)
+        llm.model_args.pop("temperature", None)
+        llm.model_args.pop("top_p", None)
     return llm, client
 
 
@@ -96,11 +104,13 @@ async def run_agent(question: str) -> dict:
     """Ejecuta el agente real (el grafo LangGraph) y devuelve respuesta + contextos.
 
     Sin `session_id`: no carga ni guarda historial. La respuesta se corta antes de
-    la nota de alucinación: se evalúa el texto del modelo, no el aviso del guard.
+    la nota de alucinación y del bloque de fuentes: se evalúa el texto del modelo,
+    no lo que agrega el guard.
     """
     result = await agent_ask(question)
+    answer = result.answer.split(HALLUCINATION_NOTE_MARKER)[0]
     return {
-        "answer": result.answer.split(HALLUCINATION_NOTE_MARKER)[0],
+        "answer": answer.split(SOURCES_BLOCK_MARKER)[0],
         "contexts": result.contexts,
         "route": result.route,
         "sources": [
@@ -305,6 +315,8 @@ def print_summary(results: list[dict], elapsed: float) -> None:
     print("=" * 70)
     print("  📊 Resumen RAGAS — Evaluación de pipeline RAG")
     print("=" * 70)
+    print(f"  Generador:         {settings.chat_model}")
+    print(f"  Juez:              {settings.eval_judge_model}")
     print(f"  Total queries:     {summary['total']}")
     print(f"  ✅ Pasaron (faith ≥ 0.7): {summary['passed']}")
     print(f"  ❌ Fallaron:              {summary['total'] - summary['passed']}")
@@ -336,6 +348,8 @@ def print_json_report(results: list[dict], elapsed: float) -> None:
     """Imprime resultados como JSON."""
     summary = compute_summary(results)
     report = {
+        "generator_model": settings.chat_model,
+        "judge_model": settings.eval_judge_model,
         "results": results,
         "summary": summary,
         "elapsed_seconds": round(elapsed, 2),
@@ -376,7 +390,8 @@ async def main() -> None:
     # Cargar queries
     queries = load_rag_queries(args.queries)
     print(f"📋 Cargadas {len(queries)} golden queries RAG")
-    print(f"🤖 Modelo: {settings.chat_model}")
+    print(f"🤖 Generador: {settings.chat_model}")
+    print(f"⚖️  Juez: {settings.eval_judge_model}")
     print()
 
     start = time.time()
