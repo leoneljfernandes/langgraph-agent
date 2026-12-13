@@ -66,7 +66,7 @@ Las tareas se numeran por tema, no por orden de ejecución. **El orden de ejecuc
 
 ## Fase 0: punto de partida
 
-### Tarea 0: Commitear los arreglos ya hechos
+### Task 0: Commitear los arreglos ya hechos
 
 En el working tree quedan cambios sin commitear de la sesión de depuración del monitoreo: `docker-compose.monitoring.yml` (SELinux `:z`, Tempo 2.8.2, rutas de volúmenes), `infra/monitoring/loki/loki.yml`, `infra/monitoring/tempo.yml`, `pyproject.toml` (`module-root`) y la carpeta `doc/`.
 
@@ -79,7 +79,7 @@ En el working tree quedan cambios sin commitear de la sesión de depuración del
 
 ## Fase 1: ingesta y chunking
 
-### Tarea 1: Chunker que entiende markdown y respeta el overlap
+### Task 1: Chunker que entiende markdown y respeta el overlap
 
 **Archivos:**
 - Crear: `backend/chunking.py`
@@ -161,7 +161,7 @@ def test_empty_and_tiny_text():
 - [ ] **Paso 4:** correr `uv run pytest -q`. Esperado: todo PASS. `ingest.py` puede quedar importando `chunk_text` hasta la Tarea 3; si rompe la importación, cambiar ya el llamado a `split_markdown(...)` con los mismos kwargs.
 - [ ] **Paso 5:** commit `feat(ingest): markdown-aware chunker with real overlap`.
 
-### Tarea 2: Embeddings en lotes y cliente async
+### Task 2: Embeddings en lotes y cliente async
 
 **Archivos:**
 - Modificar: `backend/embeddings.py`
@@ -200,7 +200,7 @@ def test_embed_batch_empty_makes_no_calls(): ...  # [] → [], fake.calls == 0
 - [ ] **Paso 4:** correr `uv run pytest -q`. Esperado: PASS.
 - [ ] **Paso 5:** commit `fix(embeddings): batch requests and use async client`.
 
-### Tarea 3: Ingesta idempotente, índice HNSW y metadata en la búsqueda
+### Task 3: Ingesta idempotente, índice HNSW y metadata en la búsqueda
 
 **Archivos:**
 - Crear: `supabase/migrations/20261213000001_idempotent_ingest_hnsw.sql`
@@ -284,7 +284,7 @@ def test_chunk_metadata_includes_headings(fake_store):
 
 ## Fase 2: grafo LangGraph
 
-### Tarea 4: Estado inicial único y grafo sin checkpointer
+### Task 4: Estado inicial único y grafo sin checkpointer
 
 **Archivos:**
 - Modificar:
@@ -312,7 +312,7 @@ def test_initial_state_has_every_field():
 - [ ] **Paso 4:** correr `uv run pytest -q`. Esperado: PASS.
 - [ ] **Paso 5:** commit `refactor(agent): single initial_state factory, drop unused MemorySaver`.
 
-### Tarea 5: Historial inyectado una sola vez
+### Task 5: Historial inyectado una sola vez
 
 **Archivos:**
 - Crear: `backend/agent/history.py`
@@ -350,7 +350,7 @@ def test_conversation_question_is_not_flagged(monkeypatch):                  # F
 - [ ] **Paso 4:** correr `uv run pytest -q`. Esperado: PASS.
 - [ ] **Paso 5:** commit `fix(agent): inject conversation history once and let the judge see it`.
 
-### Tarea 6: Las citas se arman en un solo lugar
+### Task 6: Las citas se arman en un solo lugar
 
 **Archivos:**
 - Modificar:
@@ -385,7 +385,7 @@ def test_citation_title_includes_section():
 - [ ] **Paso 4:** correr `uv run pytest -q`. Esperado: PASS.
 - [ ] **Paso 5:** commit `refactor(agent): build all citations in gather, no cross-node ordering`.
 
-### Tarea 7: Stream sin re-ejecución y grafo en una tarea aparte
+### Task 7: Stream sin re-ejecución y grafo en una tarea aparte
 
 **Archivos:**
 - Modificar: `backend/agent/stream.py`
@@ -432,7 +432,7 @@ def test_client_disconnect_cancels_graph():                       # Foco de revi
 
 ## Fase 3: MCP
 
-### Tarea 8: Contrato estructurado entre el servidor y el cliente
+### Task 8: Contrato estructurado entre el servidor y el cliente
 
 **Archivos:**
 - Modificar:
@@ -478,7 +478,7 @@ def test_node_returns_empty_on_tool_error(monkeypatch): ... # FakeMCP.call_tool 
 - [ ] **Paso 4:** correr `uv run pytest -q`. Esperado: PASS.
 - [ ] **Paso 5:** commit `feat(mcp): structured tool output instead of parsing formatted text`.
 
-### Tarea 9: Transporte HTTP: que el Dockerfile funcione
+### Task 9: Transporte HTTP: que el Dockerfile funcione
 
 **Archivos:**
 - Modificar:
@@ -524,7 +524,7 @@ def test_server_def_uses_url_from_env(monkeypatch): ...  # MCP_WEB_SEARCH_URL=ht
   Esperado: una respuesta con citas web. Al final, `docker rm -f mcp-ws`.
 - [ ] **Paso 6:** commit `fix(mcp): honor --transport so Dockerfile.mcp serves streamable HTTP`.
 
-### Tarea 10: Reconexión automática
+### Task 10: Reconexión automática
 
 **Archivos:**
 - Modificar: `backend/mcp/client.py`
@@ -557,7 +557,7 @@ def test_concurrent_calls_reconnect_once(): ...          # asyncio.gather de 2 l
 
 ## Fase 4: observabilidad
 
-### Tarea 13: Spans por nodo y una sola traza en Tempo y LangFuse
+### Task 13: Spans por nodo y una sola traza en Tempo y LangFuse
 
 **Archivos:**
 - Crear:
@@ -637,7 +637,7 @@ def test_langfuse_base_url_precedence(monkeypatch):
   - En LangFuse Cloud, `GET /api/public/v2/observations?fields=core,basic&fromStartTime=…` lista `agent.run`, los `node.*` y las generations con `usage`, todos con el mismo `traceId` que en Tempo.
 - [ ] **Paso 6:** commit `feat(observability): per-node spans, one trace shared by Tempo and LangFuse`.
 
-### Tarea 14: Métricas de negocio del agente en Prometheus
+### Task 14: Métricas de negocio del agente en Prometheus
 
 **Archivos:**
 - Modificar:
@@ -685,7 +685,7 @@ def test_mcp_metrics_status(monkeypatch): ...                              # ok 
 - [ ] **Paso 4:** correr `uv run pytest -q`. Esperado: PASS.
 - [ ] **Paso 5:** commit `feat(metrics): agent runs, node latency, retrieval, MCP and guard metrics`.
 
-### Tarea 15: `trace_id` en los logs, en el estado y en la respuesta
+### Task 15: `trace_id` en los logs, en el estado y en la respuesta
 
 **Archivos:**
 - Modificar:
@@ -720,7 +720,7 @@ def test_done_event_includes_trace_id(spans): ...                     # events[-
 - [ ] **Paso 4:** correr `uv run pytest -q` y `cd frontend && npx tsc --noEmit`. Esperado: ambos sin errores.
 - [ ] **Paso 5:** commit `feat(logging): JSON log lines carrying trace_id; expose trace_id in responses`.
 
-### Tarea 16: Credenciales del compose y salida del LangFuse local
+### Task 16: Credenciales del compose y salida del LangFuse local
 
 **Archivos:**
 - Modificar:
@@ -767,7 +767,7 @@ def test_grafana_password_comes_from_env():
 
 ## Fase 5: guardrails
 
-### Tarea 11: Contenido web tratado como no confiable
+### Task 11: Contenido web tratado como no confiable
 
 **Archivos:**
 - Crear: `backend/guardrails/web_content.py`
@@ -823,7 +823,7 @@ def test_synthesize_prompt_has_untrusted_rule(): ...  # "contenido_web_no_confia
 - [ ] **Paso 4:** correr `uv run pytest -q`. Esperado: PASS.
 - [ ] **Paso 5:** commit `feat(guardrails): treat web search results as untrusted content`.
 
-### Tarea 12: Output guard en modo verificado
+### Task 12: Output guard en modo verificado
 
 **Archivos:**
 - Modificar:
@@ -858,7 +858,7 @@ def test_annotate_mode_streams_tokens(monkeypatch): ...  # default: hay eventos 
 
 ## Fase 6: Grafana
 
-### Tarea 17: Datasources con UID fijo, correlaciones y LangFuse
+### Task 17: Datasources con UID fijo, correlaciones y LangFuse
 
 **Causa verificada de los paneles vacíos:** el dashboard actual referencia los datasources `uid: "tempo"` y `uid: "loki"`, pero Grafana les generó `P214B5B846CF3925F` y `P8E80F9AEF21F6940`. Además, `serviceMap.datasourceUid: prometheus` apunta a un UID que no existe.
 
@@ -903,7 +903,7 @@ def test_derived_field_regex_matches_our_log_format():
 - [ ] **Paso 4:** correr `uv run pytest -q`. Después, `curl -s -u admin:$GRAFANA_ADMIN_PASSWORD localhost:3001/api/datasources | jq -r '.[].uid'` lista los cuatro UIDs, y `curl -s -u admin:$GRAFANA_ADMIN_PASSWORD localhost:3001/api/datasources/uid/langfuse/health` da `OK`.
 - [ ] **Paso 5:** commit `fix(grafana): fixed datasource uids, trace↔log correlation, LangFuse datasource`.
 
-### Tarea 18: Cuatro dashboards, uno por fuente
+### Task 18: Cuatro dashboards, uno por fuente
 
 **Archivos:**
 - Borrar: `infra/monitoring/grafana/dashboards/agent-performance.json`
@@ -1015,7 +1015,7 @@ def test_dashboard_uids_unique_and_tagged(): ...
 
 ## Fase 7: evals
 
-### Tarea 19: RAGAS evalúa el agente real
+### Task 19: RAGAS evalúa el agente real
 
 **Archivos:**
 - Modificar:
@@ -1055,7 +1055,7 @@ def test_ask_returns_contexts_from_chunks_and_web(stub_services, monkeypatch):
 - [ ] **Paso 4:** correr `uv run pytest -q` y `uv run python tests/eval_runner.py --rag-only` (este último con API keys). Esperado: los tests en verde y el reporte RAGAS generado a partir del grafo.
 - [ ] **Paso 5:** commit `fix(evals): run RAGAS against the real LangGraph agent`.
 
-### Tarea 20: Un juez distinto del generador
+### Task 20: Un juez distinto del generador
 
 **Archivos:**
 - Modificar:
@@ -1087,7 +1087,7 @@ def test_json_report_names_both_models(): ...
 - [ ] **Paso 4:** correr `uv run pytest -q`. Esperado: PASS.
 - [ ] **Paso 5:** commit `feat(evals): separate judge model for RAGAS`.
 
-### Tarea 21: Calidad de las respuestas web
+### Task 21: Calidad de las respuestas web
 
 **Archivos:**
 - Modificar:
@@ -1129,7 +1129,7 @@ def test_web_good_passes():
 - [ ] **Paso 4:** correr `uv run pytest -q` y `uv run python tests/eval_runner.py --web` (con API keys). Esperado: un reporte con las 2 o más preguntas web puntuadas.
 - [ ] **Paso 5:** commit `feat(evals): reference-free quality eval for web answers`.
 
-### Tarea 22: Dataset más grande y hit@k sin juez
+### Task 22: Dataset más grande y hit@k sin juez
 
 **Archivos:**
 - Crear:
@@ -1189,7 +1189,7 @@ def test_hit_rate_threshold(): ...                # en test_eval_thresholds: hit
 
 ## Fase 8: documentación
 
-### Tarea 23: Actualizar la guía, el README y ARCHITECTURE
+### Task 23: Actualizar la guía, el README y ARCHITECTURE
 
 **Archivos:**
 - Modificar:
