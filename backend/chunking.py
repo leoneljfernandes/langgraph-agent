@@ -53,12 +53,12 @@ def split_markdown(
     chunks: list[Chunk] = []
     for headings, blocks in _sections(text):
         atoms = [a for b in blocks for a in _fit(b, chunk_size, overlap)]
-        chunks.extend(
-            Chunk(body, headings)
-            for body in _pack(atoms, chunk_size, overlap)
-            # El código se conserva aunque sea corto (p. ej. un comando de instalación)
-            if len(body) >= min_chars or _has_fence(body)
-        )
+        bodies = _pack(atoms, chunk_size, overlap)
+        # min_chars solo descarta secciones enteras: nunca un pedazo de una partida.
+        # El código se conserva aunque sea corto (p. ej. un comando de instalación)
+        if len(bodies) == 1 and len(bodies[0]) < min_chars and not _has_fence(bodies[0]):
+            continue
+        chunks.extend(Chunk(body, headings) for body in bodies)
     return chunks
 
 
@@ -136,7 +136,7 @@ def _fit(block: _Block, chunk_size: int, overlap: int) -> list[_Block]:
 def _split_line(line: str, chunk_size: int) -> list[_Block]:
     """Parte una línea demasiado larga por oraciones y, si hace falta, por palabras."""
     atoms: list[_Block] = []
-    for sentence in _SENTENCE_END.split(line):
+    for sentence in _SENTENCE_END.split(line.rstrip()):
         if len(sentence) <= chunk_size:
             atoms.append(_Block(sentence, sep=" "))
             continue

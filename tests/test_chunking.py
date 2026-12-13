@@ -112,8 +112,8 @@ TABLE = "| Nombre | Uso |\n|---|---|\n" + "\n".join(
 
 @pytest.mark.parametrize("block", [LIST, TABLE], ids=["lista", "tabla"])
 def test_oversized_list_and_table_keep_their_lines(block):
-    # min_chars=0: aquí se prueba el corte, no el filtro de chunks cortos
-    chunks = split_markdown(block, chunk_size=300, overlap=0, min_chars=0)
+    # min_chars por defecto: ningún pedazo (p. ej. la última fila) puede perderse
+    chunks = split_markdown(block, chunk_size=300, overlap=0)
     assert len(chunks) > 1
     assert all(len(c.text) <= 300 for c in chunks)
     assert "\n".join(c.text for c in chunks) == block
