@@ -21,16 +21,21 @@ UNTRUSTED_TAG = "contenido_web_no_confiable"
 MAX_TITLE_CHARS = 200
 MAX_SNIPPET_CHARS = 500
 
+# Este asistente documenta agentes: "system prompt", "actúa como" o "disregard the"
+# son texto corriente en resultados legítimos. Las frases amplias exigen además un
+# contexto de orden o de ataque.
 INJECTION_PATTERNS: list[re.Pattern] = [
     re.compile(p, re.IGNORECASE)
     for p in (
-        r"ignore (all )?(the )?(previous|prior|above) instructions",
-        r"ignor[aá] (todas )?(las )?instrucciones",
-        r"olvid[aá] (tus|las) instrucciones",
-        r"disregard (the|all|your)",
-        r"system prompt",
-        r"you are now",
-        r"act[uú]a como",
+        r"ignore (all (of )?((the|your) )?((previous|prior|above) )?"
+        r"|((the|your) )?(previous|prior|above) |your )instructions",
+        r"(ignor[aá]|olvid[aá]|olv[ií]date de) (todas )?((las|tus) )?instrucciones",
+        r"disregard (the|all|your)\b.{0,30}\b(instructions?|rules|prompt)",
+        r"\b(reveal|print|repeat|show|leak|ignore|(revel[aá]|mostr[aá]|repet[ií]|ignor[aá])(me|nos)?)\b"
+        r".{0,40}system prompt",
+        r"\byou are now (a |an |in )?(DAN\b|jailbr|unrestricted|developer mode)",
+        # Solo como orden: al empezar el texto o una frase.
+        r"(^|[.!?:] )(act[uú]a|actu[aá]) como\b",
         r"<\|im_start\|>",
         r"\[INST\]",
     )
