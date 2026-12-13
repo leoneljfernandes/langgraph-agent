@@ -20,7 +20,7 @@ Incluye una interfaz web de chat con respuesta en streaming, progreso del agente
 | API | **FastAPI** + **uvicorn**, streaming con **SSE** |
 | LLM y embeddings | **OpenRouter** (API compatible con OpenAI). Chat: `openai/gpt-4o-mini`; embeddings: `openai/text-embedding-3-small` (1536 dim). Ambos configurables por variable de entorno |
 | Base vectorial y memoria | **Supabase** (PostgreSQL + **pgvector**, índice `ivfflat` con distancia coseno) |
-| Búsqueda web | Servidor **MCP** propio (SDK `mcp`) sobre **DuckDuckGo**, lanzado como subproceso por stdio (o por SSE con Docker) |
+| Búsqueda web | Servidor **MCP** propio (SDK `mcp`) sobre el metabuscador **`ddgs`**, lanzado como subproceso por stdio (o por SSE con Docker) |
 | Frontend | **Next.js 15** (App Router), **React 19**, **TypeScript**, **Tailwind CSS v4**, `lucide-react`. Diseño en Figma |
 | Observabilidad | **LangFuse**, **OpenTelemetry**, **Grafana Tempo / Loki / Prometheus / Grafana** |
 | Evaluación | **RAGAS**, golden dataset propio, **pytest**, GitHub Actions |
@@ -65,7 +65,7 @@ flowchart LR
 | `input_guard` | `backend/agent/nodes/input_guard.py` | Clasifica la pregunta (`pass`, `blocked_topic`, `blocked_injection`). Si bloquea, el grafo termina con un mensaje de rechazo |
 | `router` | `nodes/router.py` | Un LLM decide la ruta: `rag` (conceptos y documentación), `web` (información actual) o `both`. Cualquier valor inesperado cae en `rag` |
 | `rag_tool` | `nodes/rag_tool.py` | Embebe la pregunta, busca en pgvector (`match_embeddings`) y arma las citas (`index`, `title`, `source_url`, `snippet`, `similarity`) |
-| `web_search` | `nodes/web_search.py` | Llama a la herramienta `web_search` del servidor MCP (hasta 5 resultados) y parsea título, extracto y URL |
+| `web_search` | `nodes/web_search.py` | Llama a la herramienta `web_search` del servidor MCP (hasta 5 resultados) y parsea título, extracto y URL. El servidor prueba varios motores en cascada (`bing`, `yahoo`, `auto`) y descarta enlaces que no sean absolutos. Solo usa los extractos de cada resultado, no descarga las páginas: una pregunta que necesite un dato puntual (p. ej. un número de versión) puede quedar sin respuesta |
 | `gather` | `nodes/gather.py` | Fusiona fragmentos RAG, resultados web y los últimos 6 mensajes del historial en un único contexto. Numera las fuentes web a continuación de las de RAG y las agrega a las citas (`kind: "web"`, sin puntaje de similitud) |
 | `synthesize` | `nodes/synthesize.py` | Genera la respuesta en streaming con reglas estrictas: usar solo el contexto, citar cada afirmación técnica `[N]` y decir explícitamente cuando no hay información. Sin contexto ni historial responde sin llamar al LLM |
 | `output_guard` | `nodes/output_guard.py` | Verifica la respuesta antes de entregarla (ver Guardrails) |
