@@ -15,6 +15,51 @@
 > | Python 3.15 | Python ≥ 3.12 |
 > | Citas solo de RAG | Las fuentes web también se numeran y devuelven como citas (`kind: "web"`) |
 > | Frontend en Vercel | Next.js 15 en `frontend/`, con proxy `/api/chat` hacia FastAPI |
+> | LangFuse self-host | LangFuse Cloud |
+> | Índice `ivfflat` | Índice `hnsw`, ingesta idempotente |
+>
+> La sección [Estado actual](#estado-actual-grafo-y-streaming) sí refleja el código. Las secciones 1 a 12 y sus
+> bloques de código son el **diseño original** (histórico), salvo la 9 y el apéndice de variables, ya actualizados.
+
+---
+
+## Estado actual: grafo y streaming
+
+El grafo (`backend/agent/graph.py`) se compila **sin checkpointer**: cada corrida recibe un estado inicial completo y la memoria entre turnos vive en la tabla `conversations`. Cada nodo va envuelto en un span `node.<nombre>`.
+
+```mermaid
+flowchart TD
+    S([START]) --> IG[input_guard]
+    IG -- bloqueada --> E([END])
+    IG -- pass --> R[router]
+    R -- rag / both --> RAG[rag_tool]
+    R -- web / both --> WEB[web_search MCP]
+    RAG --> G[gather: contexto y citas]
+    WEB --> G
+    G --> SY[synthesize]
+    SY --> OG[output_guard]
+    OG --> E
+```
+
+En `POST /api/ask/stream`, el grafo corre una sola vez, en una tarea con cola (`backend/agent/stream.py`):
+
+```mermaid
+sequenceDiagram
+    participant C as Cliente
+    participant G as stream_agent_events
+    participant Q as asyncio.Queue
+    participant T as tarea _run_graph
+    C->>G: request SSE
+    G->>T: create_task
+    T->>Q: node_start / token / node_end
+    Q-->>G: get()
+    G-->>C: SSE
+    T->>T: estado final (on_chain_end raíz) y save_exchange
+    T->>Q: done (o error) y None
+    Note over G,T: si el cliente se desconecta, G cancela T y la espera
+```
+
+Con `OUTPUT_GUARD_MODE=verify` no se encolan eventos `token`.
 
 ---
 
@@ -593,91 +638,18 @@ jobs:
 
 ## 9. Monitoreo: LangFuse + Grafana Stack
 
-### LangFuse (tracing de LLM)
+Estado actual (el detalle está en la [guía](doc/guia-tecnologias.md#7-monitoreo-y-observabilidad)):
 
-```python
-from langfuse import LangFuse
-from langfuse.decorators import observe
-
-langfuse = LangFuse()
-
-# Cada nodo del grafo se traza automáticamente
-@observe(name="rag_tool_node")
-async def rag_tool_node(state):
-    ...
-
-@observe(name="synthesize_node")
-async def synthesize_node(state):
-    ...
+```
+agent.run + node.* + llamadas al LLM (OpenTelemetry, un solo TracerProvider)
+   ├──► Tempo (OTLP :4317), además de los spans HTTP
+   └──► LangFuse Cloud (solo lo del agente)
+GET /metrics ──► Prometheus (puerto local 9091)
+logs JSON con trace_id ──► Loki
+Grafana (:3001): visión general, trazas, logs y LLM (API de LangFuse)
 ```
 
-**Qué registra LangFuse:**
-- Cada llamada LLM (prompt, response, tokens, latency, costo)
-- Cada nodo del grafo (timing, éxito/fallo)
-- Scores de ground truth (evals manuales o automáticos)
-- Metadata: version del agente, usuario, sesión
-
-### OpenTelemetry → Tempo
-
-LangFuse exporta trazas a OpenTelemetry. Configuramos un exporter:
-
-```python
-from opentelemetry import trace
-from opentelemetry.exporter.otlp.proto.http.exporter import OTLPSpanExporter
-
-trace.get_tracer_provider().add_span_processor(
-    BatchSpanProcessor(
-        OTLPSpanExporter(endpoint="http://tempo:4318")
-    )
-)
-```
-
-Tempo recibe los spans y permite hacer búsquedas tipo "mostrame todas las queries que tardaron > 5s".
-
-### Prometheus + Grafana
-
-LangFuse expone métricas a Prometheus. Las agregamos:
-
-```yaml
-# docker-compose.monitoring.yml (parte del stack completo)
-services:
-  langfuse:
-    image: langfuse/langfuse:latest
-    environment:
-      - LANGFUSE_METRICS_EXPORT_ENABLED=true
-      - LANGFUSE_METRICS_EXPORT_INTERVAL=60
-
-  prometheus:
-    image: prom/prometheus
-    volumes:
-      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
-    ports: ["9090:9090"]
-
-  tempo:
-    image: grafana/tempo:latest
-    command: ["--http-server-port=4318"]
-    ports: ["4318:4318"]
-
-  loki:
-    image: grafana/loki:latest
-
-  grafana:
-    image: grafana/grafana:latest
-    ports: ["3001:3000"]
-    environment:
-      - GF_INSTALL_PLUGINS=grafana-prometheus-datasource
-    volumes:
-      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards
-```
-
-### Dashboards propuestos
-
-| Dashboard | Paneles |
-|-----------|---------|
-| **LLM Performance** | Latencia P50/P95/P99, tokens por query, costo acumulado |
-| **Agent Health** | Tasa de éxito, errores por nodo, guardrails activados |
-| **RAG Quality** | Faithfulness trend, precision/recall por dia |
-| **Infra** | Conexiones Supabase, memory usage, request rate |
+Los servicios locales están en `docker-compose.monitoring.yml`: Grafana, Prometheus, Tempo y Loki.
 
 ---
 
@@ -875,93 +847,5 @@ Duración estimada: 2-3 hs
 
 ## Apéndice: Variables de entorno
 
-```bash
-# === Supabase ===
-SUPABASE_URL=https://xxxxx.supabase.co
-SUPABASE_ANON_KEY=eyJ...
-SUPABASE_SERVICE_KEY=eyJ...
-
-# === OpenAI ===
-OPENAI_API_KEY=sk-...
-OPENAI_EMBEDDING_MODEL=text-embedding-3-small
-OPENAI_CHAT_MODEL=gpt-4o-mini
-
-# === LangFuse ===
-LANGFUSE_PUBLIC_KEY=pk-...
-LANGFUSE_SECRET_KEY=sk-...
-LANGFUSE_HOST=http://localhost:3000
-
-# === MCP (opcional) ===
-TAVILY_API_KEY=tvly-...
-
-# === Monitoring ===
-OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
-PROMETHEUS_METRICS_PORT=9090
-```
-
----
-
-## Apéndice: Docker Compose del stack de monitoreo
-
-```yaml
-# infra/monitoring/docker-compose.yml
-services:
-  langfuse:
-    image: langfuse/langfuse:3
-    ports: ["3000:3000"]
-    environment:
-      - DATABASE_URL=postgresql://langfuse:langfuse@db:5432/langfuse
-      - NEXTAUTH_SECRET=secret
-      - SALT=salt
-      - TELEMETRY_ENABLED=false
-    depends_on: [db]
-    restart: unless-stopped
-
-  db:
-    image: postgres:16
-    environment:
-      POSTGRES_DB: langfuse
-      POSTGRES_USER: langfuse
-      POSTGRES_PASSWORD: langfuse
-    volumes:
-      - langfuse_data:/var/lib/postgresql/data
-    restart: unless-stopped
-
-  tempo:
-    image: grafana/tempo:latest
-    command: ["--http-server-port=4318"]
-    ports: ["4318:4318"]
-    environment:
-      - TEMPO_AUTH=false
-    restart: unless-stopped
-
-  prometheus:
-    image: prom/prometheus:latest
-    ports: ["9090:9090"]
-    volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml
-      - prometheus_data:/prometheus
-    restart: unless-stopped
-
-  loki:
-    image: grafana/loki:latest
-    ports: ["3100:3100"]
-    volumes:
-      - ./loki.yml:/etc/loki/loki.yml
-    restart: unless-stopped
-
-  grafana:
-    image: grafana/grafana:latest
-    ports: ["3001:3000"]
-    environment:
-      - GF_INSTALL_PLUGINS=grafana-prometheus-datasource,grafana-opentelemetry-datasource
-    volumes:
-      - grafana_data:/var/lib/grafana
-      - ./grafana/dashboards:/etc/grafana/dashboards
-    restart: unless-stopped
-
-volumes:
-  langfuse_data:
-  prometheus_data:
-  grafana_data:
-```
+La lista vigente, comentada, está en [.env.template](.env.template). El stack de monitoreo está en
+[docker-compose.monitoring.yml](docker-compose.monitoring.yml).
