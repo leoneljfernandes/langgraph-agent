@@ -1,7 +1,7 @@
 """MCP Client Manager.
 
-Maneja el ciclo de vida de conexiones a servidores MCP via stdio.
-Los servidores se definen en MCP_SERVER_CONFIG y se conectan bajo demanda.
+Maneja el ciclo de vida de conexiones a servidores MCP (stdio o streamable HTTP).
+Los servidores se definen en _default_servers() y se conectan bajo demanda.
 """
 
 from __future__ import annotations
@@ -9,13 +9,13 @@ from __future__ import annotations
 import os
 import sys
 import asyncio
-from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Any
 
 from mcp import StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.client.session import ClientSession
+from mcp.client.streamable_http import streamable_http_client
 
 
 class MCPToolError(Exception):
@@ -29,16 +29,19 @@ class MCPServerDef:
     name: str
     module_path: str  # backend.mcp.servers.web_search
     enabled: bool = True
+    url: str | None = None  # si está, se conecta por HTTP en vez de lanzar el subproceso
 
 
 # ── Config de servidores ────────────────────────────────────
-MCP_SERVER_CONFIG: list[MCPServerDef] = [
-    MCPServerDef(
-        name="web-search",
-        module_path="backend.mcp.servers.web_search",
-    ),
-
-]
+def _default_servers() -> list[MCPServerDef]:
+    """Se evalúa al crear el manager, cuando .env ya está cargado."""
+    return [
+        MCPServerDef(
+            name="web-search",
+            module_path="backend.mcp.servers.web_search",
+            url=os.getenv("MCP_WEB_SEARCH_URL") or None,
+        ),
+    ]
 
 
 def _server_params(module_path: str) -> StdioServerParameters:
@@ -56,28 +59,52 @@ def _server_params(module_path: str) -> StdioServerParameters:
 
 
 class _MCPConnection:
-    """Mantiene una conexión activa a un servidor MCP."""
+    """Mantiene una conexión activa a un servidor MCP.
+
+    Los contextos viven en una tarea propia: si el transporte HTTP se cae, cancela
+    la tarea que lo abrió, y esa no puede ser el lifespan ni un request.
+    """
 
     def __init__(self) -> None:
-        self.stack = AsyncExitStack()
         self.session: ClientSession | None = None
+        self._closing = asyncio.Event()
+        self._task: asyncio.Task | None = None
 
-    async def connect(self, params: StdioServerParameters) -> None:
-        """Conecta al servidor y mantiene los contextos abiertos."""
-        streams = await self.stack.enter_async_context(stdio_client(params))
-        read, write = streams
-        session = await self.stack.enter_async_context(
-            ClientSession(read, write)
+    async def connect(self, target: StdioServerParameters | str) -> None:
+        """Conecta al servidor (subproceso o URL) y mantiene los contextos abiertos."""
+        ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._task = asyncio.create_task(self._run(target, ready))
+        try:
+            await ready
+        except BaseException:
+            self._task.cancel()
+            raise
+
+    async def _run(
+        self, target: StdioServerParameters | str, ready: asyncio.Future[None]
+    ) -> None:
+        transport = (
+            streamable_http_client(target) if isinstance(target, str) else stdio_client(target)
         )
-        await session.initialize()
-        self.session = session
+        try:
+            async with transport as (read, write), ClientSession(read, write) as session:
+                await session.initialize()
+                self.session = session
+                ready.set_result(None)
+                await self._closing.wait()
+        except BaseException as e:  # incluye la cancelación que dispara el transporte
+            if not ready.done():
+                ready.set_exception(ConnectionError(f"No se pudo conectar: {e!r}"))
+            elif not self._closing.is_set():
+                print(f"[mcp] Conexión perdida: {e!r}", file=sys.stderr)
+        finally:
+            self.session = None
 
     async def close(self) -> None:
         """Cierra la conexión limpiamente."""
-        try:
-            await self.stack.aclose()
-        except Exception:
-            pass
+        self._closing.set()
+        if self._task is not None:
+            await asyncio.wait([self._task])
         self.session = None
 
 
@@ -85,7 +112,7 @@ class MCPClientManager:
     """Mantiene conexiones activas a servidores MCP."""
 
     def __init__(self, servers: list[MCPServerDef] | None = None) -> None:
-        self._servers = servers or MCP_SERVER_CONFIG
+        self._servers = servers or _default_servers()
         self._connections: dict[str, _MCPConnection] = {}
 
     async def start_server(self, name: str) -> None:
@@ -101,9 +128,8 @@ class MCPClientManager:
         if old is not None:
             await old.close()
 
-        params = _server_params(server.module_path)
         conn = _MCPConnection()
-        await conn.connect(params)
+        await conn.connect(server.url or _server_params(server.module_path))
         self._connections[name] = conn
 
     async def start_all(self) -> None:

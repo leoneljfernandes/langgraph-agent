@@ -5,8 +5,9 @@
 #   docker compose logs -f          # Sigue los logs
 #   docker compose down             # Detiene todo
 #
-# Los servidores MCP se comunican vía SSE sobre HTTP.
-# El agente LangGraph se conecta a http://localhost:{puerto}/sse
+# Los servidores MCP se comunican vía streamable HTTP.
+# El agente LangGraph se conecta a http://localhost:{puerto}/mcp
+# (para web-search: MCP_WEB_SEARCH_URL=http://localhost:8100/mcp).
 
 services:
 
@@ -20,6 +21,4 @@ services:
     container_name: langgraph-agent-web-search
     ports:
       - "8100:8000"
-    environment:
-      - MCP_TRANSPORT=sse
     restart: unless-stopped

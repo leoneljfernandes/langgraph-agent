@@ -1,11 +1,13 @@
 """MCP Server: Web Search (metabuscador `ddgs`).
 
 Ejecución:
-    uv run python -m backend.mcp.servers.web_search
+    uv run python -m backend.mcp.servers.web_search                               # stdio
+    uv run python -m backend.mcp.servers.web_search --transport streamable-http   # HTTP en /mcp
 """
 
 from __future__ import annotations
 
+import argparse
 import logging
 
 from ddgs import DDGS
@@ -71,9 +73,18 @@ def web_search(query: str, max_results: int = 5) -> WebSearchResponse:
     )
 
 
-def main():
-    import asyncio
-    asyncio.run(mcp.run_stdio_async())
+def main(argv: list[str] | None = None) -> None:
+    """Arranca el servidor por stdio (default) o streamable HTTP (endpoint /mcp)."""
+    parser = argparse.ArgumentParser(description="Servidor MCP de búsqueda web")
+    parser.add_argument("--transport", choices=("stdio", "streamable-http"), default="stdio")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args(argv)
+
+    if args.transport == "stdio":
+        mcp.run("stdio")
+    else:
+        mcp.run("streamable-http", host=args.host, port=args.port)
 
 
 if __name__ == "__main__":

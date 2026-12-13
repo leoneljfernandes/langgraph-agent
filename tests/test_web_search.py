@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import socket
 from types import SimpleNamespace
 
 import pytest
+import uvicorn
+from mcp.server import MCPServer
 
 from backend.agent.nodes import web_search as node
 from backend.mcp import client as mcp_client
@@ -137,3 +141,129 @@ def test_client_wraps_transport_errors():
 
     with pytest.raises(mcp_client.MCPToolError, match="pipe cerrado"):
         call(client_with_session(broken))
+
+
+# ── Transporte HTTP ─────────────────────────────────────────
+
+
+def capture(monkeypatch, obj, name):
+    calls = []
+    monkeypatch.setattr(obj, name, lambda *args, **kwargs: calls.append((args, kwargs)))
+    return calls
+
+
+def test_main_defaults_to_stdio(monkeypatch):
+    calls = capture(monkeypatch, ws.mcp, "run")
+    ws.main([])
+    assert calls == [(("stdio",), {})]
+
+
+def test_main_http_transport(monkeypatch):
+    calls = capture(monkeypatch, ws.mcp, "run")
+    ws.main(["--transport", "streamable-http", "--host", "0.0.0.0", "--port", "8100"])
+    assert calls == [(("streamable-http",), {"host": "0.0.0.0", "port": 8100})]
+
+
+@pytest.mark.parametrize("value, expected", [("http://x/mcp", "http://x/mcp"), ("", None), (None, None)])
+def test_server_def_uses_url_from_env(monkeypatch, value, expected):
+    if value is None:
+        monkeypatch.delenv("MCP_WEB_SEARCH_URL", raising=False)
+    else:
+        monkeypatch.setenv("MCP_WEB_SEARCH_URL", value)
+    assert mcp_client.MCPClientManager()._servers[0].url == expected
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@contextlib.asynccontextmanager
+async def http_server(monkeypatch):
+    """Servidor MCP real en loopback; apunta MCP_WEB_SEARCH_URL a él."""
+    port = free_port()
+    monkeypatch.setenv("MCP_WEB_SEARCH_URL", f"http://127.0.0.1:{port}/mcp")
+    # streamable_http_app() reutiliza el session manager, que solo puede arrancar una vez
+    app = MCPServer("web-search")
+    app.add_tool(ws.web_search, structured_output=True)
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app.streamable_http_app(), host="127.0.0.1", port=port,
+            log_level="critical", timeout_graceful_shutdown=1,
+        )
+    )
+    serving = asyncio.create_task(server.serve())
+
+    async def stop():
+        server.should_exit = True
+        await serving
+
+    while not server.started:
+        await asyncio.sleep(0.01)
+    try:
+        yield stop
+    finally:
+        await stop()
+
+
+def test_http_round_trip_over_loopback(monkeypatch):
+    setup(monkeypatch, {"bing": GOOD})
+
+    async def scenario():
+        async with asyncio.timeout(10), http_server(monkeypatch):
+            manager = mcp_client.MCPClientManager()
+            await manager.start_server("web-search")
+            try:
+                return await manager.call_tool("web-search", "web_search", {"query": "x"})
+            finally:
+                await manager.shutdown()
+
+    assert asyncio.run(scenario()) == {"results": [EXPECTED]}
+
+
+def test_server_lost_mid_session_only_fails_the_tool_call(monkeypatch):
+    async def scenario():
+        async with asyncio.timeout(10), http_server(monkeypatch) as stop:
+            manager = mcp_client.MCPClientManager()
+            await manager.start_server("web-search")  # la tarea "lifespan" conecta
+            await stop()
+
+            async def request():
+                with pytest.raises(mcp_client.MCPToolError):
+                    await manager.call_tool("web-search", "web_search", {"query": "x"})
+
+            await asyncio.create_task(request())
+            await asyncio.sleep(0.1)  # la tarea que conectó no debe quedar cancelada
+            await manager.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_unreachable_url_does_not_abort_startup(monkeypatch, capsys):
+    monkeypatch.setenv("MCP_WEB_SEARCH_URL", f"http://127.0.0.1:{free_port()}/mcp")
+
+    async def scenario():
+        manager = mcp_client.MCPClientManager()
+        async with asyncio.timeout(10):
+            await manager.start_all()
+        await asyncio.sleep(0)  # el event loop debe seguir utilizable
+        return manager.connected_servers
+
+    assert asyncio.run(scenario()) == []
+    assert "Error al conectar web-search" in capsys.readouterr().err
+
+
+def test_stdio_round_trip_lists_tools(monkeypatch):
+    monkeypatch.delenv("MCP_WEB_SEARCH_URL", raising=False)
+
+    async def scenario():
+        manager = mcp_client.MCPClientManager()
+        async with asyncio.timeout(20):
+            await manager.start_server("web-search")
+            try:
+                return await manager.list_tools("web-search")
+            finally:
+                await manager.shutdown()
+
+    assert [t["name"] for t in asyncio.run(scenario())] == ["web_search"]
