@@ -89,7 +89,7 @@ flowchart LR
 
 ### Evals
 
-El *golden dataset* (`tests/golden_queries.json`) tiene 12 consultas: 6 de RAG, 2 de web, 2 fuera de tema y 2 de *prompt injection*, cada una con ruta esperada, veredicto esperado del guardia, fuentes esperadas y *ground truth*.
+El *golden dataset* (`tests/golden_queries.json`) tiene 26 consultas: 6 de RAG (4 con *ground truth*), 8 de web, 6 fuera de tema y 6 de *prompt injection*, cada una con ruta esperada, veredicto esperado del guardia, fuentes esperadas y *ground truth*.
 
 `tests/eval_runner.py` ejecuta tres baterías:
 
@@ -134,7 +134,7 @@ Se corren con `uv run pytest` y `cd frontend && npm test`.
 **CI** (`.github/workflows/`):
 
 - `ci.yml` (cada push y PR, sin secrets): tests del backend y, para el frontend, lint, tipos y build.
-- `nightly-eval.yml` (04:00 UTC y bajo demanda): evals de guardrails + router y evals RAGAS, con reporte como artefacto. **Falla** si no se alcanzan los umbrales del runner: `--min-guard-rate` (90 %), `--min-router-rate` (75 %) y `--min-faithfulness` (0,7). Requiere los secrets `OPENROUTER_API_KEY`, `SUPABASE_URL` y `SUPABASE_SERVICE_KEY`.
+- `nightly-eval.yml` (04:00 UTC y bajo demanda): evals de guardrails + router y evals RAGAS, con reporte como artefacto. **Falla** si no se alcanzan los umbrales del runner: `--min-guard-rate` (90 %), `--min-router-rate` (75 %), `--min-faithfulness` (0,7) y `--min-hit-rate` (0,8: fracción de consultas RAG que recuperan alguna fuente esperada). Requiere los secrets `OPENROUTER_API_KEY`, `SUPABASE_URL` y `SUPABASE_SERVICE_KEY`.
 
 ### Observabilidad
 

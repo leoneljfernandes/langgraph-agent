@@ -294,3 +294,28 @@ def test_web_flag_runs_only_the_web_battery(monkeypatch, capsys):
                                      "--min-web-citation-rate", "101"])
     with pytest.raises(SystemExit):
         asyncio.run(eval_runner.main())
+
+
+@pytest.mark.parametrize("url, kind, hit", [
+    ("https://docs.example/a", "doc", True),
+    ("https://docs.example/otra", "doc", False),
+    ("https://docs.example/a", "web", False),  # hit@k mide la base documental, no la web
+])
+def test_eval_rag_query_reports_retrieval_hit(monkeypatch, url, kind, hit):
+    async def score(*args, **kwargs):
+        return 1.0
+
+    for name in ("faithfulness", "context_precision", "context_recall", "answer_relevancy"):
+        monkeypatch.setattr(rag_eval, f"score_{name}", score)
+    cite = {"index": 1, "title": "Docs", "source_url": url, "kind": kind}
+    monkeypatch.setattr(rag_eval, "agent_ask", fake_ask_returning(
+        AgentResult(answer="A [1]", citations=[cite], contexts=["c1"])))
+    query = {"id": "r", "question": "q", "ground_truth": "g",
+             "expected_sources": ["https://docs.example/a"]}
+    assert asyncio.run(rag_eval.eval_rag_query(None, query))["retrieval_hit"] is hit
+
+
+def test_eval_rag_query_without_contexts_is_a_miss(monkeypatch):
+    monkeypatch.setattr(rag_eval, "agent_ask", fake_ask_returning(AgentResult(answer="nada")))
+    query = {"id": "r", "question": "q", "ground_truth": "g", "expected_sources": ["u"]}
+    assert asyncio.run(rag_eval.eval_rag_query(None, query))["retrieval_hit"] is False

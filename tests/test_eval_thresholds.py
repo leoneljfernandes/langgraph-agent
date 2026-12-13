@@ -62,3 +62,48 @@ def test_web_good_passes():
 
 def test_web_all_errors_is_a_failure():
     assert "web" in check(web=[{"error": "boom"}])[0]
+
+
+def rag_result(**overrides):
+    return {
+        "faithfulness": 1, "context_precision": 1, "context_recall": 1, "answer_relevancy": 1,
+    } | overrides
+
+
+def test_hit_rate_threshold():
+    rag = [rag_result(retrieval_hit=True), rag_result(retrieval_hit=False)]
+    assert check(rag=rag) == ["rag: hit_rate 0.5 < 0.8"]
+    assert check_thresholds([], [], rag, 90, 75, 0.7, min_hit_rate=0.5) == []
+
+
+def test_rag_summary_has_hit_rate_n_and_std():
+    from tests.eval_runner import compute_rag_summary
+
+    summary = compute_rag_summary([
+        rag_result(faithfulness=1.0, retrieval_hit=True),
+        rag_result(faithfulness=0.5, retrieval_hit=True),
+        {"error": "boom"},
+    ])
+    assert (summary["total"], summary["n"]) == (3, 2)
+    assert summary["hit_rate"] == 1.0
+    assert summary["std_faithfulness"] == 0.25
+
+
+def test_report_prints_n_next_to_each_average(capsys):
+    from tests.eval_runner import print_rag_summary
+    from tests.rag_eval import print_summary
+
+    results = [rag_result(retrieval_hit=True)]
+    print_rag_summary(results)
+    lines = [l for l in capsys.readouterr().out.splitlines() if ":" in l and "(faith" not in l]
+    assert len(lines) == 5 and all("n=1" in l for l in lines)
+
+    print_summary(results, 1.0)
+    assert capsys.readouterr().out.count("n=1") == 5
+
+
+def test_report_survives_all_queries_errored(capsys):
+    from tests.rag_eval import print_summary
+
+    print_summary([{"id": "x", "question": "q", "error": "boom"}], 1.0)
+    assert "n=0" in capsys.readouterr().out

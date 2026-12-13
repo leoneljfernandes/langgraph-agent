@@ -24,6 +24,7 @@ import json
 import math
 import os
 import re
+import statistics
 import sys
 import time
 from pathlib import Path
@@ -127,6 +128,7 @@ async def run_agent(question: str) -> dict:
         "sources": [
             {"title": c.get("title", ""), "source_url": c.get("source_url", "")}
             for c in result.citations
+            if c.get("kind") != "web"  # hit@k mide lo recuperado de la base documental
         ],
     }
 
@@ -210,6 +212,8 @@ async def eval_rag_query(
 
     answer = agent_result["answer"]
     contexts = agent_result["contexts"]
+    expected = set(query.get("expected_sources") or [])
+    retrieval_hit = any(s["source_url"] in expected for s in agent_result["sources"])
 
     if not contexts:
         # Sin contextos (retrieval vacío, búsqueda web sin resultados o pregunta bloqueada
@@ -226,6 +230,7 @@ async def eval_rag_query(
             "context_recall": 0.0,
             "answer_relevancy": 0.0,
             "chunks_retrieved": 0,
+            "retrieval_hit": False,
             "answer_length": len(answer),
             "answer_preview": answer[:150],
         }
@@ -256,6 +261,7 @@ async def eval_rag_query(
         "context_recall": round(recall, 4),
         "answer_relevancy": round(relevancy, 4),
         "chunks_retrieved": len(contexts),
+        "retrieval_hit": retrieval_hit,
         "answer_length": len(answer),
         "answer_preview": answer[:150],
     }
@@ -309,7 +315,8 @@ async def run_rag_evals(
             print(f"  {status} faithfulness={result['faithfulness']:.3f} "
                   f"precision={result['context_precision']:.3f} "
                   f"recall={result['context_recall']:.3f} "
-                  f"relevancy={result['answer_relevancy']:.3f}")
+                  f"relevancy={result['answer_relevancy']:.3f} "
+                  f"hit={result['retrieval_hit']}")
         except Exception as e:
             print(f"  ❌ Error evaluando {q['id']}: {e}")
             results.append({
@@ -321,34 +328,29 @@ async def run_rag_evals(
 
 
 def compute_summary(results: list[dict]) -> dict:
-    """Calcula promedios y resumen de los resultados."""
-    valid = [r for r in results if "error" not in r]
-    if not valid:
-        return {
-            "total": len(results),
-            "passed": 0,
-            "avg_faithfulness": 0,
-            "avg_precision": 0,
-            "avg_recall": 0,
-            "avg_relevancy": 0,
-        }
+    """Calcula promedios y resumen de los resultados.
 
-    return {
+    `n` es la cantidad de queries promediadas (las que no dieron error). `hit_rate` es
+    la fracción con alguna fuente esperada entre las recuperadas (None si no hay datos).
+    """
+    valid = [r for r in results if "error" not in r]
+    n = len(valid)
+    hits = [r["retrieval_hit"] for r in valid if "retrieval_hit" in r]
+    summary = {
         "total": len(results),
+        "n": n,
         "passed": sum(1 for r in valid if r.get("faithfulness", 0) >= 0.7),
-        "avg_faithfulness": round(
-            sum(r["faithfulness"] for r in valid) / len(valid), 4
-        ),
-        "avg_context_precision": round(
-            sum(r["context_precision"] for r in valid) / len(valid), 4
-        ),
-        "avg_context_recall": round(
-            sum(r["context_recall"] for r in valid) / len(valid), 4
-        ),
-        "avg_answer_relevancy": round(
-            sum(r["answer_relevancy"] for r in valid) / len(valid), 4
-        ),
+        "hit_rate": round(sum(hits) / len(hits), 4) if hits else None,
+        "std_faithfulness": round(statistics.pstdev(r["faithfulness"] for r in valid), 4)
+        if valid else 0,
     }
+    for metric in ("faithfulness", "context_precision", "context_recall", "answer_relevancy"):
+        summary[f"avg_{metric}"] = round(sum(r[metric] for r in valid) / n, 4) if n else 0
+    return summary
+
+
+def format_hit_rate(summary: dict) -> str:
+    return "sin datos" if summary["hit_rate"] is None else f"{summary['hit_rate']:.3f}"
 
 
 def print_summary(results: list[dict], elapsed: float) -> None:
@@ -365,10 +367,13 @@ def print_summary(results: list[dict], elapsed: float) -> None:
     print(f"  ✅ Pasaron (faith ≥ 0.7): {summary['passed']}")
     print(f"  ❌ Fallaron:              {summary['total'] - summary['passed']}")
     print()
-    print(f"  📈 Faithfulness:     {summary['avg_faithfulness']:.3f}  (target: ≥ 0.9)")
-    print(f"  📈 Context Precision: {summary['avg_context_precision']:.3f}  (target: ≥ 0.8)")
-    print(f"  📈 Context Recall:    {summary['avg_context_recall']:.3f}  (target: ≥ 0.7)")
-    print(f"  📈 Answer Relevancy:  {summary['avg_answer_relevancy']:.3f}  (target: ≥ 0.9)")
+    n = summary["n"]
+    print(f"  📈 Faithfulness:     {summary['avg_faithfulness']:.3f} "
+          f"± {summary['std_faithfulness']:.3f}  n={n}  (target: ≥ 0.9)")
+    print(f"  📈 Context Precision: {summary['avg_context_precision']:.3f}  n={n}  (target: ≥ 0.8)")
+    print(f"  📈 Context Recall:    {summary['avg_context_recall']:.3f}  n={n}  (target: ≥ 0.7)")
+    print(f"  📈 Answer Relevancy:  {summary['avg_answer_relevancy']:.3f}  n={n}  (target: ≥ 0.9)")
+    print(f"  🎯 Hit rate:          {format_hit_rate(summary)}  n={n}  (target: ≥ 0.8)")
     print()
     print(f"  ⏱️  Tiempo total: {elapsed:.1f}s")
     print()

@@ -243,34 +243,10 @@ def compute_router_summary(results: list[dict]) -> dict:
 
 
 def compute_rag_summary(results: list[dict]) -> dict:
-    """Resumen de evaluación RAGAS."""
-    valid = [r for r in results if "error" not in r]
-    if not valid:
-        return {
-            "total": len(results),
-            "passed": 0,
-            "avg_faithfulness": 0,
-            "avg_context_precision": 0,
-            "avg_context_recall": 0,
-            "avg_answer_relevancy": 0,
-        }
+    """Resumen de evaluación RAGAS. Delega en tests/rag_eval.py."""
+    from tests.rag_eval import compute_summary
 
-    return {
-        "total": len(results),
-        "passed": sum(1 for r in valid if r.get("faithfulness", 0) >= 0.7),
-        "avg_faithfulness": round(
-            sum(r["faithfulness"] for r in valid) / len(valid), 4
-        ),
-        "avg_context_precision": round(
-            sum(r["context_precision"] for r in valid) / len(valid), 4
-        ),
-        "avg_context_recall": round(
-            sum(r["context_recall"] for r in valid) / len(valid), 4
-        ),
-        "avg_answer_relevancy": round(
-            sum(r["answer_relevancy"] for r in valid) / len(valid), 4
-        ),
-    }
+    return compute_summary(results)
 
 
 def compute_web_summary(results: list[dict]) -> dict:
@@ -290,9 +266,10 @@ def print_web_summary(results: list[dict]) -> None:
     """Imprime resumen y detalle de la batería web."""
     summary = compute_web_summary(results)
     print(f"  🌐 Web (RAGAS): {summary['evaluated']}/{summary['total']} evaluadas")
-    print(f"       Faithfulness:     {summary['avg_faithfulness']:.3f}")
-    print(f"       Answer Relevancy:  {summary['avg_answer_relevancy']:.3f}")
-    print(f"       Citan la web:      {summary['citation_rate']}%")
+    n = summary["evaluated"]
+    print(f"       Faithfulness:     {summary['avg_faithfulness']:.3f}  n={n}")
+    print(f"       Answer Relevancy:  {summary['avg_answer_relevancy']:.3f}  n={n}")
+    print(f"       Citan la web:      {summary['citation_rate']}%  n={n}")
     for r in results:
         if "error" in r:
             print(f"     [{r['id']}] ERROR: {r['error']}")
@@ -321,13 +298,18 @@ def print_rag_summary(results: list[dict]) -> None:
     if not results:
         print("  📚 RAG:         No evaluado")
         return
+    from tests.rag_eval import format_hit_rate
+
     summary = compute_rag_summary(results)
+    n = summary["n"]
     print(f"  📚 RAG (RAGAS): {summary['passed']}/{summary['total']} "
           f"(faith≥0.7)")
-    print(f"       Faithfulness:     {summary['avg_faithfulness']:.3f}")
-    print(f"       Context Precision: {summary['avg_context_precision']:.3f}")
-    print(f"       Context Recall:    {summary['avg_context_recall']:.3f}")
-    print(f"       Answer Relevancy:  {summary['avg_answer_relevancy']:.3f}")
+    print(f"       Faithfulness:     {summary['avg_faithfulness']:.3f} "
+          f"± {summary['std_faithfulness']:.3f}  n={n}")
+    print(f"       Context Precision: {summary['avg_context_precision']:.3f}  n={n}")
+    print(f"       Context Recall:    {summary['avg_context_recall']:.3f}  n={n}")
+    print(f"       Answer Relevancy:  {summary['avg_answer_relevancy']:.3f}  n={n}")
+    print(f"       Hit rate:          {format_hit_rate(summary)}  n={n}")
 
 
 def print_full_report(
@@ -500,6 +482,7 @@ def check_thresholds(
     web_results: list[dict] = (),
     min_web_faith: float = 0.6,
     min_web_cite: float = 80.0,
+    min_hit_rate: float = 0.8,
 ) -> list[str]:
     """Devuelve las violaciones de umbral (lista vacía = todo bien).
 
@@ -522,6 +505,8 @@ def check_thresholds(
             failures.append("rag: ninguna query pudo evaluarse o aprobó")
         elif rag["avg_faithfulness"] < min_faithfulness:
             failures.append(f"rag: faithfulness {rag['avg_faithfulness']} < {min_faithfulness}")
+        if rag["hit_rate"] is not None and rag["hit_rate"] < min_hit_rate:
+            failures.append(f"rag: hit_rate {rag['hit_rate']} < {min_hit_rate}")
 
     if web_results:
         web = compute_web_summary(web_results)
@@ -574,6 +559,9 @@ async def main() -> None:
                         help="%% mínimo de rutas correctas; por debajo, exit 1 (default 75)")
     parser.add_argument("--min-faithfulness", type=float, default=0.7,
                         help="faithfulness promedio mínimo (RAGAS); por debajo, exit 1 (default 0.7)")
+    parser.add_argument("--min-hit-rate", type=float, default=0.8,
+                        help="fracción mínima de queries RAG que recuperan una fuente esperada; "
+                             "por debajo, exit 1 (default 0.8)")
     parser.add_argument("--min-web-faithfulness", type=float, default=0.6,
                         help="faithfulness promedio mínimo de las respuestas web (default 0.6)")
     parser.add_argument("--min-web-citation-rate", type=float, default=80.0,
@@ -662,6 +650,7 @@ async def main() -> None:
         web_results=web_results,
         min_web_faith=args.min_web_faithfulness,
         min_web_cite=args.min_web_citation_rate,
+        min_hit_rate=args.min_hit_rate,
     )
     if failures:
         print("\n❌ Umbrales no alcanzados:", file=sys.stderr)
