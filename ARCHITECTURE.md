@@ -734,7 +734,7 @@ langgraph-agent/
 ### Deploy steps
 
 ```
-1. Supabase: supabase init → supabase link → supabase db push
+1. Supabase: supabase init → supabase link → supabase db push --remote
 2. Backend: Vercel deploy (Serverless Functions con Python runtime)
 3. Frontend: Vercel deploy (Next.js)
 4. Monitoring: Docker Compose en VPS o Railway
