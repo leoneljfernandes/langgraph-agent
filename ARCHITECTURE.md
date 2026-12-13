@@ -3,6 +3,19 @@
 > Asistente de documentación técnica con RAG + LangGraph + MCP + monitoreo completo.
 > Proyecto para aprender y llevar a producción con Vercel + Supabase.
 
+> **Documento de diseño inicial.** El estado real del sistema (tecnologías, nodos, guardrails,
+> evals, observabilidad y cómo ejecutarlo) está en el [README](README.md). Diferencias principales
+> respecto a este diseño:
+>
+> | Diseño original | Implementación actual |
+> |---|---|
+> | Nodo `mcp_tool` separado | No existe: la herramienta MCP (`web_search`) se invoca desde el nodo `web_search` |
+> | Búsqueda web con Tavily | DuckDuckGo, vía un servidor MCP propio |
+> | `POST /api/ask` con streaming | `POST /api/ask` (JSON) y `POST /api/ask/stream` (SSE) |
+> | Python 3.15 | Python ≥ 3.12 |
+> | Citas solo de RAG | Las fuentes web también se numeran y devuelven como citas (`kind: "web"`) |
+> | Frontend en Vercel | Next.js 15 en `frontend/`, con proxy `/api/chat` hacia FastAPI |
+
 ---
 
 ## Tabla de contenidos
@@ -43,14 +56,14 @@
 
 | Capa | Tecnología | Por qué |
 |------|-----------|---------|
-| Lenguaje | **Python 3.15** | LangChain/LangGraph son Python nativos |
+| Lenguaje | **Python ≥ 3.12** | LangChain/LangGraph son Python nativos |
 | Framework API | **FastAPI** | Ya lo tenés, async nativo |
 | Orquestación | **LangGraph** | Grafos de estado para agentes |
 | RAG Vector Store | **Supabase + pgvector** | Producción real, sin vendor lock |
 | Embeddings | **OpenAI text-embedding-3-small** | 1536 dims, balance calidad/costo |
 | LLM | **GPT-4o-mini** (dev) / **GPT-4o** (prod) |
 | Frontend | **Next.js (App Router)** → Vercel |
-| MCP Framework | **FastMCP** | Framework rápido para servidores MCP |
+| MCP | **SDK `mcp`** | Servidor de búsqueda web (DuckDuckGo) lanzado por stdio |
 
 ### Observabilidad
 
@@ -98,7 +111,7 @@
 │  │              ▼              ▼              ▼                      │  │
 │  │  ┌────────────────┐ ┌──────────────┐ ┌────────────────┐          │  │
 │  │  │ RAG Tool Node  │ │ MCP Tool Node│ │ Web Search Node│          │  │
-│  │  │ (pgvector)     │ │ (MCP client) │ │ (Tavily/Duck)  │          │  │
+│  │  │ (pgvector)     │ │ (MCP client) │ │ (DuckDuckGo)   │          │  │
 │  │  └────────┬───────┘ └──────┬───────┘ └────────┬───────┘          │  │
 │  │           │                │                  │                   │  │
 │  │           └────────────────┼──────────────────┘                   │  │
@@ -125,7 +138,7 @@
          ▼                 ▼                  ▼                  ▼
 ┌─────────────────┐ ┌────────────────┐ ┌──────────────┐ ┌────────────────┐
 │ Supabase SQL     │ │ Supabase       │ │ MCP Servers  │ │ Web Search API │
-│ (documentos,     │ │ pgvector       │ │ (FastMCP)    │ │ (Tavily)       │
+│ (documentos,     │ │ pgvector       │ │ (SDK mcp)    │ │ (DuckDuckGo)   │
 │ conversaciones)  │ │ (embeddings)   │ │ list_notes   │ │                │
 │                  │ │                │ │ read_note    │ │                │
 │                  │ │                │ │ query_docs   │ │                │
@@ -566,7 +579,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: '3.15' }
+        with: { python-version: '3.12' }
       - run: uv sync
       - run: uv run python scripts/run_evals.py
         env:
