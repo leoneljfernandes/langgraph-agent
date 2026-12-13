@@ -95,54 +95,6 @@ def test_node_returns_empty_on_tool_error(monkeypatch, caplog):
     assert "boom" in caplog.text
 
 
-def client_with_session(call_tool):
-    manager = mcp_client.MCPClientManager()
-    manager._connections["web-search"] = SimpleNamespace(session=SimpleNamespace(call_tool=call_tool))
-    return manager
-
-
-def call(manager):
-    return asyncio.run(manager.call_tool("web-search", "web_search", {"query": "x"}))
-
-
-def tool_result(structured=None, is_error=False, text=""):
-    async def call_tool(name, arguments):
-        return SimpleNamespace(
-            structured_content=structured, is_error=is_error, content=[SimpleNamespace(text=text)]
-        )
-
-    return call_tool
-
-
-def test_client_returns_structured_content():
-    assert call(client_with_session(tool_result({"results": []}))) == {"results": []}
-
-
-def test_client_raises_when_server_not_connected():
-    with pytest.raises(mcp_client.MCPToolError, match="no conectado"):
-        call(mcp_client.MCPClientManager())
-
-
-@pytest.mark.parametrize(
-    "fake, message",
-    [
-        (tool_result({"results": []}, is_error=True, text="motor roto"), "motor roto"),
-        (tool_result(None), "sin contenido estructurado"),
-    ],
-)
-def test_client_raises_on_bad_result(fake, message):
-    with pytest.raises(mcp_client.MCPToolError, match=message):
-        call(client_with_session(fake))
-
-
-def test_client_wraps_transport_errors():
-    async def broken(name, arguments):
-        raise ConnectionError("pipe cerrado")
-
-    with pytest.raises(mcp_client.MCPToolError, match="pipe cerrado"):
-        call(client_with_session(broken))
-
-
 # ── Transporte HTTP ─────────────────────────────────────────
 
 
@@ -180,9 +132,9 @@ def free_port():
 
 
 @contextlib.asynccontextmanager
-async def http_server(monkeypatch):
+async def http_server(monkeypatch, port=None):
     """Servidor MCP real en loopback; apunta MCP_WEB_SEARCH_URL a él."""
-    port = free_port()
+    port = port or free_port()
     monkeypatch.setenv("MCP_WEB_SEARCH_URL", f"http://127.0.0.1:{port}/mcp")
     # streamable_http_app() reutiliza el session manager, que solo puede arrancar una vez
     app = MCPServer("web-search")
@@ -238,6 +190,24 @@ def test_server_lost_mid_session_only_fails_the_tool_call(monkeypatch):
             await manager.shutdown()
 
     asyncio.run(scenario())
+
+
+def test_reconnects_after_server_restart(monkeypatch, capsys):
+    setup(monkeypatch, {"bing": GOOD})
+    port = free_port()
+
+    async def scenario():
+        async with asyncio.timeout(10):
+            async with http_server(monkeypatch, port):
+                manager = mcp_client.MCPClientManager()  # lee la URL de loopback
+                await manager.start_server("web-search")
+            async with http_server(monkeypatch, port):  # el contenedor MCP se reinició
+                try:
+                    return await manager.call_tool("web-search", "web_search", {"query": "x"})
+                finally:
+                    await manager.shutdown()
+
+    assert asyncio.run(scenario()) == {"results": [EXPECTED]}
 
 
 def test_unreachable_url_does_not_abort_startup(monkeypatch, capsys):

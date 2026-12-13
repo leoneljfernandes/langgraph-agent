@@ -2,6 +2,7 @@
 
 Maneja el ciclo de vida de conexiones a servidores MCP (stdio o streamable HTTP).
 Los servidores se definen en _default_servers() y se conectan bajo demanda.
+Si el transporte se cae, call_tool reconecta una vez y reintenta.
 """
 
 from __future__ import annotations
@@ -9,17 +10,52 @@ from __future__ import annotations
 import os
 import sys
 import asyncio
-from dataclasses import dataclass, field
-from typing import Any
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
+import anyio
 from mcp import StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import MCPError
+from mcp.types import CONNECTION_CLOSED, INVALID_REQUEST
+
+# Tope por llamada: una búsqueda colgada no puede frenar el grafo. Al vencer, el SDK
+# lanza MCPError(REQUEST_TIMEOUT), que se reporta como MCPToolError sin reintentar.
+TOOL_TIMEOUT_SECONDS = 30.0
+# Tope para cerrar una conexión muerta antes de reemplazarla.
+_CLOSE_TIMEOUT_SECONDS = 5.0
+
+_TRANSPORT_ERRORS = (
+    anyio.ClosedResourceError,
+    anyio.BrokenResourceError,
+    ConnectionError,
+    OSError,
+    EOFError,
+)
+# HTTP 404 con id de sesión: el servidor se reinició y olvidó la sesión; según la spec
+# MCP el cliente debe abrir una nueva. El SDK lo entrega como INVALID_REQUEST, código
+# que comparte con peticiones mal formadas, así que se distingue por el mensaje.
+_SESSION_LOST_MESSAGES = ("Session not found", "Session terminated")
 
 
 class MCPToolError(Exception):
     """La herramienta MCP no pudo devolver un resultado estructurado."""
+
+
+def _is_transport_error(e: BaseException) -> bool:
+    """Errores que indican conexión rota (no un fallo de la herramienta).
+
+    Con mcp 2.3 un transporte caído suele llegar como MCPError(CONNECTION_CLOSED) y una
+    sesión olvidada como MCPError(INVALID_REQUEST, "Session not found"); los demás
+    MCPError (timeout, parámetros inválidos…) son errores de la llamada.
+    """
+    if isinstance(e, MCPError):
+        return e.code == CONNECTION_CLOSED or (
+            e.code == INVALID_REQUEST and e.message in _SESSION_LOST_MESSAGES
+        )
+    return isinstance(e, _TRANSPORT_ERRORS)
 
 
 @dataclass
@@ -70,6 +106,11 @@ class _MCPConnection:
         self._closing = asyncio.Event()
         self._task: asyncio.Task | None = None
 
+    @property
+    def alive(self) -> bool:
+        """Hay sesión y la tarea que sostiene el transporte sigue corriendo."""
+        return self.session is not None and self._task is not None and not self._task.done()
+
     async def connect(self, target: StdioServerParameters | str) -> None:
         """Conecta al servidor (subproceso o URL) y mantiene los contextos abiertos."""
         ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
@@ -95,29 +136,50 @@ class _MCPConnection:
         except BaseException as e:  # incluye la cancelación que dispara el transporte
             if not ready.done():
                 ready.set_exception(ConnectionError(f"No se pudo conectar: {e!r}"))
-            elif not self._closing.is_set():
+            elif not ready.cancelled() and not self._closing.is_set():
+                # ready cancelado = se canceló connect() durante el arranque: no hubo conexión
                 print(f"[mcp] Conexión perdida: {e!r}", file=sys.stderr)
         finally:
             self.session = None
 
     async def close(self) -> None:
-        """Cierra la conexión limpiamente."""
+        """Cierra la conexión limpiamente; si el transporte no responde, cancela la tarea."""
         self._closing.set()
         if self._task is not None:
-            await asyncio.wait([self._task])
+            _, pending = await asyncio.wait([self._task], timeout=_CLOSE_TIMEOUT_SECONDS)
+            if pending:
+                self._task.cancel()
+                await asyncio.wait([self._task])
         self.session = None
 
 
-class MCPClientManager:
-    """Mantiene conexiones activas a servidores MCP."""
+async def _connect_server(server: MCPServerDef) -> _MCPConnection:
+    """Fábrica por defecto: subproceso stdio, o streamable HTTP si el servidor tiene URL."""
+    conn = _MCPConnection()
+    await conn.connect(server.url or _server_params(server.module_path))
+    return conn
 
-    def __init__(self, servers: list[MCPServerDef] | None = None) -> None:
+
+class MCPClientManager:
+    """Mantiene conexiones activas a servidores MCP y las rehace si se caen."""
+
+    def __init__(
+        self,
+        servers: list[MCPServerDef] | None = None,
+        connection_factory: Callable[[MCPServerDef], Awaitable[_MCPConnection]] | None = None,
+    ) -> None:
         self._servers = servers or _default_servers()
+        self._connection_factory = connection_factory or _connect_server
         self._connections: dict[str, _MCPConnection] = {}
+        # Un lock por servidor: dos llamadas que ven la caída a la vez reconectan una sola vez
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    def _server(self, name: str) -> MCPServerDef | None:
+        return next((s for s in self._servers if s.name == name), None)
 
     async def start_server(self, name: str) -> None:
         """Inicia y conecta un servidor MCP por nombre."""
-        server = next((s for s in self._servers if s.name == name), None)
+        server = self._server(name)
         if server is None:
             raise ValueError(f"Servidor MCP desconocido: {name}")
         if not server.enabled:
@@ -128,9 +190,7 @@ class MCPClientManager:
         if old is not None:
             await old.close()
 
-        conn = _MCPConnection()
-        await conn.connect(server.url or _server_params(server.module_path))
-        self._connections[name] = conn
+        self._connections[name] = await self._connection_factory(server)
 
     async def start_all(self) -> None:
         """Inicia todos los servidores MCP habilitados."""
@@ -144,6 +204,33 @@ class MCPClientManager:
                         file=sys.stderr,
                     )
 
+    async def _live_connection(
+        self, name: str, stale: _MCPConnection | None = None
+    ) -> _MCPConnection:
+        """Devuelve una conexión viva, conectando si hace falta.
+
+        `stale` es la conexión con la que la llamada acaba de fallar: no se reutiliza,
+        salvo que otra llamada ya la haya reemplazado mientras se esperaba el lock.
+        Lanza MCPToolError si el servidor no existe o no se puede conectar.
+        """
+        server = self._server(name)
+        if server is None or not server.enabled:
+            raise MCPToolError(f"Servidor MCP '{name}' no conectado.")
+
+        async with self._locks.setdefault(name, asyncio.Lock()):
+            conn = self._connections.get(name)
+            if conn is not None and conn is not stale and conn.alive:
+                return conn
+            if conn is not None:
+                del self._connections[name]
+                await conn.close()
+            try:
+                conn = await self._connection_factory(server)
+            except Exception as e:
+                raise MCPToolError(f"Servidor MCP '{name}' no conectado: {e}") from e
+            self._connections[name] = conn
+            return conn
+
     async def call_tool(
         self,
         server_name: str,
@@ -152,18 +239,23 @@ class MCPClientManager:
     ) -> dict:
         """Llama a una herramienta MCP y devuelve su contenido estructurado.
 
-        Lanza MCPToolError si el servidor no está conectado, la llamada falla
-        o la respuesta no trae contenido estructurado.
+        Si no hay sesión viva, conecta. Si la llamada falla por el transporte, reconecta
+        una vez y reintenta. Lanza MCPToolError si el servidor no se puede conectar,
+        la llamada falla o la respuesta no trae contenido estructurado.
         """
-        conn = self._connections.get(server_name)
-        if conn is None or conn.session is None:
-            raise MCPToolError(f"Servidor MCP '{server_name}' no conectado.")
-
         target = f"{server_name}/{tool_name}"
+        conn = await self._live_connection(server_name)
         try:
-            result = await conn.session.call_tool(tool_name, arguments or {})
+            result = await self._invoke(conn, tool_name, arguments)
         except Exception as e:
-            raise MCPToolError(f"Error al llamar a {target}: {e}") from e
+            if not _is_transport_error(e):
+                raise MCPToolError(f"Error al llamar a {target}: {e}") from e
+            print(f"[mcp] {server_name}: transporte caído ({e!r}), reconectando", file=sys.stderr)
+            conn = await self._live_connection(server_name, stale=conn)
+            try:
+                result = await self._invoke(conn, tool_name, arguments)
+            except Exception as e:
+                raise MCPToolError(f"Error al llamar a {target}: {e}") from e
 
         if result.is_error:
             detail = " ".join(getattr(item, "text", "") for item in result.content)
@@ -172,10 +264,19 @@ class MCPClientManager:
             raise MCPToolError(f"{target} respondió sin contenido estructurado.")
         return result.structured_content
 
+    @staticmethod
+    async def _invoke(conn: _MCPConnection, tool_name: str, arguments: dict | None):
+        session = conn.session
+        if session is None:  # la conexión murió entre que se obtuvo y se usó
+            raise ConnectionError("sesión MCP cerrada")
+        return await session.call_tool(
+            tool_name, arguments or {}, read_timeout_seconds=TOOL_TIMEOUT_SECONDS
+        )
+
     async def list_tools(self, server_name: str) -> list[dict]:
         """Lista las herramientas disponibles en un servidor."""
         conn = self._connections.get(server_name)
-        if conn is None or conn.session is None:
+        if conn is None or not conn.alive:
             return []
 
         tools = await conn.session.list_tools()
@@ -193,7 +294,7 @@ class MCPClientManager:
 
     @property
     def connected_servers(self) -> list[str]:
-        return list(self._connections.keys())
+        return [name for name, conn in self._connections.items() if conn.alive]
 
 
 # ── Singleton global ────────────────────────────────────────
