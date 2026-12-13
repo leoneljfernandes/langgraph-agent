@@ -51,8 +51,11 @@ class Settings:
     langfuse_secret_key: str = field(
         default_factory=lambda: os.getenv("LANGFUSE_SECRET_KEY", "")
     )
-    langfuse_host: str = field(
-        default_factory=lambda: os.getenv("LANGFUSE_HOST", "http://localhost:3000")
+    # LANGFUSE_HOST queda como alias del nombre anterior
+    langfuse_base_url: str = field(
+        default_factory=lambda: os.getenv("LANGFUSE_BASE_URL")
+        or os.getenv("LANGFUSE_HOST")
+        or "https://cloud.langfuse.com"
     )
 
     # ── RAG ───────────────────────────────────────────────────
@@ -60,6 +63,10 @@ class Settings:
     chunk_overlap: int = 200
     top_k: int = 5
     similarity_threshold: float = 0.4
+
+    @property
+    def langfuse_enabled(self) -> bool:
+        return bool(self.langfuse_public_key and self.langfuse_secret_key)
 
     @property
     def openai_client_kwargs(self) -> dict:

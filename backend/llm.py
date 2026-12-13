@@ -1,21 +1,43 @@
-"""Servicio de chat LLM vía OpenRouter."""
+"""Servicio de chat LLM vía OpenRouter y fábrica de clientes OpenAI."""
 
 from __future__ import annotations
 
-from openai import OpenAI
+import importlib
+from types import ModuleType
+
+from openai import AsyncOpenAI, OpenAI
 
 from backend.config import settings
 
 _client: OpenAI | None = None
 
 
+def _openai_module() -> ModuleType:
+    """`langfuse.openai` si LangFuse está configurado; si no, `openai`.
+
+    `langfuse.openai` se importa solo con LangFuse activo: al importarse
+    instrumenta el SDK de OpenAI y cada llamada crea una generation (con
+    tokens y costo) hija del span activo, p. ej. `node.synthesize`.
+    """
+    if settings.langfuse_enabled:
+        return importlib.import_module("langfuse.openai")
+    return importlib.import_module("openai")
+
+
+def openai_client() -> OpenAI:
+    """Cliente síncrono para OpenRouter."""
+    return _openai_module().OpenAI(**settings.openai_client_kwargs)
+
+
+def async_openai_client() -> AsyncOpenAI:
+    """Cliente asíncrono para OpenRouter."""
+    return _openai_module().AsyncOpenAI(**settings.openai_client_kwargs)
+
+
 def _get_client() -> OpenAI:
     global _client
     if _client is None:
-        _client = OpenAI(
-            api_key=settings.openrouter_api_key,
-            base_url=settings.openrouter_base_url,
-        )
+        _client = openai_client()
     return _client
 
 

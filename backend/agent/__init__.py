@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from backend.agent.graph import agent
+from backend.agent.instrumentation import agent_run_span, set_run_output
 from backend.agent.state import initial_state
 from backend.memory import load_history, save_exchange
-from backend.tracing import observe_if_enabled as observe
 
 
 @dataclass
@@ -19,33 +19,35 @@ class AgentResult:
     chunks_count: int = 0
 
 
-@observe(name="agent_pipeline", as_type="chain")
 async def ask(question: str, session_id: str | None = None) -> AgentResult:
-    """Ejecuta el agente LangGraph completo.
+    """Ejecuta el agente LangGraph completo, dentro del span raíz `agent.run`.
 
     1. Carga historial de la sesión (si existe)
     2. Ejecuta el grafo con el estado inicial
     3. Guarda el exchange en la base
     """
-    # 1. Cargar historial
-    history = []
-    if session_id:
-        history = await load_history(session_id)
+    with agent_run_span("ask", session_id, question) as span:
+        # 1. Cargar historial
+        history = []
+        if session_id:
+            history = await load_history(session_id)
 
-    # 2. Ejecutar el grafo
-    result = await agent.ainvoke(initial_state(question, session_id, history))
+        # 2. Ejecutar el grafo
+        result = await agent.ainvoke(initial_state(question, session_id, history))
+        response = result.get("response", "")
+        set_run_output(span, response)
 
-    # 3. Guardar en memoria
-    if session_id:
-        await save_exchange(
-            session_id,
-            question,
-            result.get("response", ""),
-            metadata={"route": result.get("route")},
-        )
+        # 3. Guardar en memoria
+        if session_id:
+            await save_exchange(
+                session_id,
+                question,
+                response,
+                metadata={"route": result.get("route")},
+            )
 
     return AgentResult(
-        answer=result.get("response", ""),
+        answer=response,
         citations=result.get("citations", []),
         route=result.get("route", "rag"),
         route_reason=result.get("route_reason", ""),

@@ -65,7 +65,7 @@ def test_embed_text_returns_single_vector(fake):
 
 def test_client_is_reused_within_a_loop_but_not_across_loops(monkeypatch):
     # La CLI hace un asyncio.run por pregunta: el pool de un loop cerrado no sirve.
-    monkeypatch.setattr(embeddings, "AsyncOpenAI", FakeAsyncClient)
+    monkeypatch.setattr(embeddings, "async_openai_client", FakeAsyncClient)
     monkeypatch.setattr(embeddings, "_client", None)
 
     async def two_gets():

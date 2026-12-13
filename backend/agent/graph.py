@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from langgraph.graph import StateGraph, END
 
+from backend.agent.instrumentation import instrument_node
 from backend.agent.state import AgentState, Route
 from backend.agent.nodes.input_guard import input_guard_node
 from backend.agent.nodes.router import router_node
@@ -64,13 +65,18 @@ def build_agent() -> StateGraph:
     builder = StateGraph(AgentState)
 
     # ── Nodos ────────────────────────────────────────────────
-    builder.add_node("input_guard", input_guard_node)
-    builder.add_node("router", router_node)
-    builder.add_node("rag_tool", rag_tool_node)
-    builder.add_node("web_search", web_search_node)
-    builder.add_node("gather", gather_node)
-    builder.add_node("synthesize", synthesize_node)
-    builder.add_node("output_guard", output_guard_node)
+    # Cada nodo abre su span `node.<nombre>`, hijo de `agent.run`
+    nodes = {
+        "input_guard": input_guard_node,
+        "router": router_node,
+        "rag_tool": rag_tool_node,
+        "web_search": web_search_node,
+        "gather": gather_node,
+        "synthesize": synthesize_node,
+        "output_guard": output_guard_node,
+    }
+    for name, fn in nodes.items():
+        builder.add_node(name, instrument_node(name, fn))
 
     # ── Aristas ──────────────────────────────────────────────
     builder.set_entry_point("input_guard")

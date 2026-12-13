@@ -6,6 +6,7 @@ from langchain_core.callbacks.manager import adispatch_custom_event
 from openai import AsyncOpenAI
 
 from backend.config import settings
+from backend.llm import async_openai_client
 from backend.metrics import record_llm_usage
 from backend.agent.history import format_history
 from backend.agent.state import AgentState
@@ -31,10 +32,7 @@ Pregunta del usuario: {question}"""
 
 
 def _get_client() -> AsyncOpenAI:
-    return AsyncOpenAI(
-        api_key=settings.openrouter_api_key,
-        base_url=settings.openrouter_base_url,
-    )
+    return async_openai_client()
 
 
 async def synthesize_node(state: AgentState) -> AgentState:

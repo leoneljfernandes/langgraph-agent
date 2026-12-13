@@ -1,6 +1,7 @@
 """RAG service: orquesta embedding → pgvector → LLM.
 
-Usa @observe() de LangFuse para tracing automático.
+Sin decoradores de LangFuse: las llamadas al LLM y a embeddings se trazan
+con los clientes de `backend.llm`.
 """
 
 from __future__ import annotations
@@ -11,7 +12,6 @@ from backend.config import settings
 from backend.embeddings import embed_text
 from backend.supabase_client import match_embeddings
 from backend.llm import ask_llm, SYSTEM_RAG_PROMPT
-from backend.tracing import observe_if_enabled as observe
 
 
 @dataclass
@@ -21,7 +21,6 @@ class RagResult:
     chunks: list[dict] = field(default_factory=list)
 
 
-@observe(name="rag_pipeline", as_type="chain")
 async def ask(question: str) -> RagResult:
     """Pipeline RAG completo: embedding → search → llm → respuesta con citas."""
 
@@ -67,12 +66,10 @@ async def ask(question: str) -> RagResult:
     )
 
 
-@observe(name="embed_question", as_type="embedding")
 async def _embed_question(question: str) -> list[float]:
     return await embed_text(question)
 
 
-@observe(name="vector_search", as_type="retriever")
 async def _search_vectorstore(embedding: list[float]) -> list[dict]:
     return await match_embeddings(
         embedding=embedding,

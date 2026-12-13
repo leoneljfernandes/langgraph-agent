@@ -12,6 +12,7 @@ import re
 from openai import OpenAI
 
 from backend.config import settings
+from backend.llm import openai_client
 from backend.metrics import record_llm_usage
 
 HALLUCINATION_PROMPT = """Sos un verificador de hechos. Compará la respuesta del asistente con el contexto documental que se le dio.
@@ -36,10 +37,7 @@ warning|Se menciona "StateGraph tiene 3 métodos" pero el contexto solo habla de
 
 
 def _get_client() -> OpenAI:
-    return OpenAI(
-        api_key=settings.openrouter_api_key,
-        base_url=settings.openrouter_base_url,
-    )
+    return openai_client()
 
 
 async def check_hallucination(response: str, context: str) -> str | None:

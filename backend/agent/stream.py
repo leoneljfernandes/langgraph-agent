@@ -11,7 +11,9 @@ import logging
 from typing import AsyncGenerator
 
 from langgraph.graph import StateGraph
+from opentelemetry.trace import Status, StatusCode
 
+from backend.agent.instrumentation import agent_run_span, set_run_output
 from backend.agent.state import AgentState
 from backend.memory import save_exchange
 
@@ -68,83 +70,93 @@ async def _run_graph(
     El estado final sale del `on_chain_end` de la corrida raíz (`parent_ids`
     vacío), cuyo `data.output` es el estado completo. El grafo nunca se
     re-ejecuta: si ese evento no llega, se emite `error` y no se guarda nada.
+
+    Todo corre dentro del span raíz `agent.run`. La tarea copia el contexto al
+    crearse, así que el span cuelga del request HTTP que la lanzó.
     """
     final_state: AgentState | None = None
+    with agent_run_span(
+        "stream", initial_state.get("session_id"), initial_state["question"]
+    ) as span:
+        try:
+            async for event in agent.astream_events(initial_state, config, version="v2"):
+                kind = event.get("event", "")
+                name = event.get("name", "")
 
-    try:
-        async for event in agent.astream_events(initial_state, config, version="v2"):
-            kind = event.get("event", "")
-            name = event.get("name", "")
+                # ── Fin de la corrida raíz: trae el estado final completo ──
+                if kind == "on_chain_end" and event.get("parent_ids") == []:
+                    output = (event.get("data") or {}).get("output")
+                    if isinstance(output, dict):
+                        final_state = output
 
-            # ── Fin de la corrida raíz: trae el estado final completo ──
-            if kind == "on_chain_end" and event.get("parent_ids") == []:
-                output = (event.get("data") or {}).get("output")
-                if isinstance(output, dict):
-                    final_state = output
+                # ── Node start ──
+                elif kind == "on_chain_start" and name in _NODE_LABELS:
+                    queue.put_nowait(_sse("node_start", {
+                        "node": name,
+                        "label": _NODE_LABELS[name],
+                    }))
 
-            # ── Node start ──
-            elif kind == "on_chain_start" and name in _NODE_LABELS:
-                queue.put_nowait(_sse("node_start", {
-                    "node": name,
-                    "label": _NODE_LABELS[name],
-                }))
+                # ── Node end ──
+                elif kind == "on_chain_end" and name in _NODE_LABELS:
+                    queue.put_nowait(_sse("node_end", {
+                        "node": name,
+                        "label": _NODE_LABELS[name],
+                    }))
 
-            # ── Node end ──
-            elif kind == "on_chain_end" and name in _NODE_LABELS:
-                queue.put_nowait(_sse("node_end", {
-                    "node": name,
-                    "label": _NODE_LABELS[name],
-                }))
+                # ── Tokens emitidos por synthesize (adispatch_custom_event) ──
+                elif kind == "on_custom_event" and name == "token":
+                    text = (event.get("data") or {}).get("text", "")
+                    if text:
+                        queue.put_nowait(_sse("token", {"text": text}))
 
-            # ── Tokens emitidos por synthesize (adispatch_custom_event) ──
-            elif kind == "on_custom_event" and name == "token":
-                text = (event.get("data") or {}).get("text", "")
-                if text:
-                    queue.put_nowait(_sse("token", {"text": text}))
+                # ── Token streaming de modelos LangChain (si se usaran) ──
+                elif kind == "on_chat_model_stream":
+                    chunk = (event.get("data") or {}).get("chunk", {})
+                    if chunk and hasattr(chunk, "content"):
+                        content = chunk.content or ""
+                        if content:
+                            queue.put_nowait(_sse("token", {"text": content}))
 
-            # ── Token streaming de modelos LangChain (si se usaran) ──
-            elif kind == "on_chat_model_stream":
-                chunk = (event.get("data") or {}).get("chunk", {})
-                if chunk and hasattr(chunk, "content"):
-                    content = chunk.content or ""
-                    if content:
-                        queue.put_nowait(_sse("token", {"text": content}))
+            if final_state is None:
+                span.set_status(Status(StatusCode.ERROR, "sin estado final"))
+                queue.put_nowait(_sse("error", {"message": "El agente terminó sin estado final"}))
+                return
 
-        if final_state is None:
-            queue.put_nowait(_sse("error", {"message": "El agente terminó sin estado final"}))
-            return
+            response = final_state.get("response", "")
+            set_run_output(span, response)
+            route = final_state.get("route", "rag")
 
-        response = final_state.get("response", "")
-        route = final_state.get("route", "rag")
+            # Igual que ask(): persistir el intercambio para que la sesión tenga memoria.
+            session_id = initial_state.get("session_id")
+            if session_id and response and not final_state.get("guard_blocked"):
+                try:
+                    await save_exchange(
+                        session_id,
+                        initial_state["question"],
+                        response,
+                        metadata={"route": route},
+                    )
+                except Exception:
+                    logger.exception("No se pudo guardar el historial de la sesión")
 
-        # Igual que ask(): persistir el intercambio para que la sesión tenga memoria.
-        session_id = initial_state.get("session_id")
-        if session_id and response and not final_state.get("guard_blocked"):
-            try:
-                await save_exchange(
-                    session_id,
-                    initial_state["question"],
-                    response,
-                    metadata={"route": route},
-                )
-            except Exception:
-                logger.exception("No se pudo guardar el historial de la sesión")
+            queue.put_nowait(_sse("done", {
+                "response": response,
+                # None cuando el input guard bloqueó la pregunta
+                "route": route,
+                "citations": final_state.get("citations", []),
+                "chunks_count": len(final_state.get("retrieved_chunks", [])),
+                "hallucination_warning": final_state.get("hallucination_warning"),
+            }))
 
-        queue.put_nowait(_sse("done", {
-            "response": response,
-            # None cuando el input guard bloqueó la pregunta
-            "route": route,
-            "citations": final_state.get("citations", []),
-            "chunks_count": len(final_state.get("retrieved_chunks", [])),
-            "hallucination_warning": final_state.get("hallucination_warning"),
-        }))
-
-    except Exception as e:
-        logger.exception("Error durante el streaming del agente")
-        queue.put_nowait(_sse("error", {"message": str(e)}))
-    finally:
-        # Siempre se cierra la cola, también si la tarea se cancela.
-        queue.put_nowait(None)
+        except Exception as e:
+            # La excepción no sale del span: se registra a mano
+            span.record_exception(e)
+            span.set_status(Status(StatusCode.ERROR, str(e)))
+            logger.exception("Error durante el streaming del agente")
+            queue.put_nowait(_sse("error", {"message": str(e)}))
+        finally:
+            # Siempre se cierra la cola, también si la tarea se cancela.
+            queue.put_nowait(None)
 
 
 def _sse(event: str, data: dict) -> str:

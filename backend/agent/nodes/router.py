@@ -9,6 +9,7 @@ from __future__ import annotations
 from openai import OpenAI
 
 from backend.config import settings
+from backend.llm import openai_client
 from backend.metrics import record_llm_usage
 from backend.agent.state import AgentState, Route
 
@@ -33,10 +34,7 @@ Sin explicación adicional, sin markdown."""
 
 
 def _get_client() -> OpenAI:
-    return OpenAI(
-        api_key=settings.openrouter_api_key,
-        base_url=settings.openrouter_base_url,
-    )
+    return openai_client()
 
 
 async def router_node(state: AgentState) -> AgentState:

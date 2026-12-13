@@ -12,6 +12,7 @@ from __future__ import annotations
 from openai import OpenAI
 
 from backend.config import settings
+from backend.llm import openai_client
 from backend.metrics import record_llm_usage
 
 SYSTEM_PROMPT = """Sos un guardia de seguridad para un asistente de documentación técnica especializado en LangChain, LangGraph, MCP, FastAPI, Python, y el ecosistema de agentes LLM.
@@ -38,10 +39,7 @@ Sin explicación adicional, sin markdown."""
 
 
 def _get_client() -> OpenAI:
-    return OpenAI(
-        api_key=settings.openrouter_api_key,
-        base_url=settings.openrouter_base_url,
-    )
+    return openai_client()
 
 
 async def check_input(question: str) -> tuple[str, str]:

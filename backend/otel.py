@@ -8,6 +8,9 @@ Flujo:
 Para habilitar:
     export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
     export OTEL_SERVICE_NAME=langgraph-agent
+
+Con claves de LangFuse también se instala el provider global (sin exporter
+OTLP si no hay endpoint): LangFuse le agrega su propio procesador.
 """
 
 from __future__ import annotations
@@ -35,14 +38,26 @@ SERVICE_NAME = os.getenv("OTEL_SERVICE_NAME", "langgraph-agent")
 OTLP_ENDPOINT = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
 
 
-def init_tracing() -> None:
-    """Inicializa el tracer provider y el exporter OTLP.
+def _tracing_wanted(otlp_endpoint: str, langfuse_enabled: bool) -> tuple[bool, bool]:
+    """Decide `(instalar_provider, agregar_exporter_otlp)`.
 
-    Esta función debe llamarse una vez al iniciar la app.
-    Si no hay endpoint configurado, no hace nada (no traza).
+    El provider global hace falta si hay a dónde mandar spans: Tempo (OTLP) o
+    LangFuse, que se cuelga de ese mismo provider. El exporter OTLP solo se
+    agrega si hay endpoint; así los spans de los nodos llegan a LangFuse
+    aunque Tempo esté apagado.
     """
-    if not OTLP_ENDPOINT or OTLP_ENDPOINT == "":
-        logger.info("[otel] OTLP endpoint no configurado, tracing desactivado")
+    return bool(otlp_endpoint or langfuse_enabled), bool(otlp_endpoint)
+
+
+def init_tracing() -> None:
+    """Instala el tracer provider global y, si hay endpoint, el exporter OTLP.
+
+    Debe llamarse una vez al iniciar la app, antes de `init_langfuse()`.
+    Sin OTLP ni LangFuse no hace nada.
+    """
+    install, add_otlp = _tracing_wanted(OTLP_ENDPOINT, settings.langfuse_enabled)
+    if not install:
+        logger.info("[otel] Sin OTLP ni LangFuse configurados, tracing desactivado")
         return
 
     resource = Resource.create({
@@ -53,14 +68,16 @@ def init_tracing() -> None:
 
     provider = TracerProvider(resource=resource)
 
-    try:
-        exporter = OTLPSpanExporter(endpoint=OTLP_ENDPOINT)
-        processor = BatchSpanProcessor(exporter)
-        provider.add_span_processor(processor)
-        logger.info(f"[otel] Tracing inicializado → {OTLP_ENDPOINT}")
-    except Exception as e:
-        logger.warning(f"[otel] No se pudo conectar a {OTLP_ENDPOINT}: {e}")
-        # Sin exporter, los spans se descartan silenciosamente
+    if add_otlp:
+        try:
+            exporter = OTLPSpanExporter(endpoint=OTLP_ENDPOINT)
+            provider.add_span_processor(BatchSpanProcessor(exporter))
+            logger.info(f"[otel] Tracing inicializado → {OTLP_ENDPOINT}")
+        except Exception as e:
+            logger.warning(f"[otel] No se pudo conectar a {OTLP_ENDPOINT}: {e}")
+            # Sin exporter OTLP, los spans solo van a LangFuse (si está activo)
+    else:
+        logger.info("[otel] Sin OTLP: el provider solo alimenta a LangFuse")
 
     trace.set_tracer_provider(provider)
 

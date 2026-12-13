@@ -7,6 +7,7 @@ import asyncio
 from openai import AsyncOpenAI
 
 from backend.config import settings
+from backend.llm import async_openai_client
 
 _client: AsyncOpenAI | None = None
 _client_loop: asyncio.AbstractEventLoop | None = None
@@ -21,7 +22,7 @@ def _get_client() -> AsyncOpenAI:
     global _client, _client_loop
     loop = asyncio.get_running_loop()
     if _client is None or _client_loop is not loop:
-        _client = AsyncOpenAI(**settings.openai_client_kwargs)
+        _client = async_openai_client()
         _client_loop = loop
     return _client
 

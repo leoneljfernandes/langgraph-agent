@@ -1,17 +1,20 @@
-"""Configuración de LangFuse para tracing.
+"""Configuración de LangFuse sobre OpenTelemetry.
 
-Usa el decorador @observe() en las funciones clave del pipeline.
-Si LangFuse no está configurado, las funciones se ejecutan sin tracing.
+LangFuse se cuelga del tracer provider global que instala `init_tracing()` y
+recibe los mismos spans que Tempo, filtrados por `export_to_langfuse`: el span
+raíz `agent.run`, los `node.*` y las generations de `langfuse.openai`. Los
+spans HTTP de FastAPI quedan solo en Tempo. Sin credenciales no se hace nada.
 """
 
 from __future__ import annotations
 
-import functools
 import logging
 
 from langfuse import Langfuse
-from langfuse._client.observe import observe
+from langfuse._client.span_filter import is_default_export_span
+from opentelemetry.sdk.trace import ReadableSpan
 
+from backend.agent.instrumentation import AGENT_SCOPE
 from backend.config import settings
 
 logger = logging.getLogger("langfuse")
@@ -20,31 +23,24 @@ logger.setLevel(logging.ERROR)
 _langfuse: Langfuse | None = None
 
 
-def init_langfuse():
-    """Inicializa LangFuse si hay credenciales."""
+def export_to_langfuse(span: ReadableSpan) -> bool:
+    """Spans que van a LangFuse: los que exporta por defecto más los del agente."""
+    return is_default_export_span(span) or (
+        span.instrumentation_scope is not None
+        and span.instrumentation_scope.name == AGENT_SCOPE
+    )
+
+
+def init_langfuse() -> None:
+    """Inicializa LangFuse si hay credenciales. Llamar después de `init_tracing()`."""
     global _langfuse
-    if _langfuse is None and settings.langfuse_public_key and settings.langfuse_secret_key:
+    if _langfuse is None and settings.langfuse_enabled:
         _langfuse = Langfuse(
             public_key=settings.langfuse_public_key,
             secret_key=settings.langfuse_secret_key,
-            host=settings.langfuse_host,
+            base_url=settings.langfuse_base_url,
+            should_export_span=export_to_langfuse,
         )
 
 
-def observe_if_enabled(**kwargs):
-    """Wrapper sobre @observe que no traza si LangFuse no está configurado.
-
-    Uso: @observe_if_enabled(name='mi_funcion')
-    """
-    if settings.langfuse_public_key and settings.langfuse_secret_key:
-        return observe(**kwargs)
-    # No-op decorator
-    def noop(fn):
-        @functools.wraps(fn)
-        async def wrapper(*args, **wkwargs):
-            return await fn(*args, **wkwargs)
-        return wrapper
-    return noop
-
-
-__all__ = ["init_langfuse", "observe_if_enabled"]
+__all__ = ["export_to_langfuse", "init_langfuse"]
