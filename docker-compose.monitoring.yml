@@ -59,6 +59,9 @@ services:
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"
+    extra_hosts:
+      # En Linux host.docker.internal no existe por defecto; permite scrapear el backend del host.
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
   # ── Tempo (distributed traces) ────────────────────────────

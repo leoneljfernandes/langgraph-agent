@@ -9,6 +9,7 @@ from __future__ import annotations
 from openai import OpenAI
 
 from backend.config import settings
+from backend.metrics import record_llm_usage
 from backend.agent.state import AgentState, Route
 
 SYSTEM_PROMPT = """Clasificá la siguiente pregunta del usuario en una de estas categorías:
@@ -49,6 +50,7 @@ async def router_node(state: AgentState) -> AgentState:
         max_tokens=100,
     )
 
+    record_llm_usage("router", getattr(resp, "usage", None))
     raw = resp.choices[0].message.content or "rag|default"
     parts = raw.split("|", 1)
     route_str = parts[0].strip().lower()

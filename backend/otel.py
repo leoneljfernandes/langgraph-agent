@@ -29,11 +29,10 @@ logger = logging.getLogger("otel")
 # Nombre del servicio para identificar trazas en Tempo/Grafana
 SERVICE_NAME = os.getenv("OTEL_SERVICE_NAME", "langgraph-agent")
 
-# Endpoint OTLP por defecto apunta a Tempo en docker
-OTLP_ENDPOINT = os.getenv(
-    "OTEL_EXPORTER_OTLP_ENDPOINT",
-    "http://localhost:4317",
-)
+# Desactivado salvo que se defina (p. ej. http://localhost:4317 para el Tempo de
+# docker-compose.monitoring.yml). Antes el default era localhost:4317 y, sin Tempo
+# levantado, el backend imprimía errores de exportación en cada request.
+OTLP_ENDPOINT = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
 
 
 def init_tracing() -> None:

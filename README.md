@@ -116,12 +116,12 @@ uv run python tests/eval_runner.py --save-to-supabase # guarda en la tabla `eval
 | Herramienta | Qué cubre | Estado |
 |---|---|---|
 | **LangFuse** | Trazas de LLM con `@observe` sobre el pipeline del agente y el RAG (embedding, búsqueda vectorial). Se activa solo si hay `LANGFUSE_*` en el `.env` | Implementado |
-| **OpenTelemetry → Tempo** | Un span por request HTTP (instrumentación automática de FastAPI). Endpoint por defecto `localhost:4317` | Implementado (sin spans por nodo del grafo) |
+| **OpenTelemetry → Tempo** | Un span por request HTTP (instrumentación automática de FastAPI). Se activa solo si definís `OTEL_EXPORTER_OTLP_ENDPOINT` (p. ej. `http://localhost:4317`) | Implementado (sin spans por nodo del grafo) |
 | **Streaming SSE** | `node_start` / `node_end` muestran al usuario en vivo qué está haciendo el agente | Implementado |
-| **Prometheus + Grafana** | Dashboard *LangGraph-Agent Performance* (tasa de requests, latencia P95, errores, estados HTTP, requests activos, tokens estimados, trazas y logs) y alertas: `AgentDown`, `HighLatency`, `HighErrorRate`, `High4xxRate`, `NoTraffic` | Configurado, ver nota |
-| **Loki** | Datasource de logs en Grafana | Configurado, ver nota |
+| **Prometheus + Grafana** | El backend expone `GET /metrics`: `http_requests_total` (por status), `http_request_duration_seconds` (buckets hasta 60 s, pensados para SSE), `http_requests_active` y `llm_token_usage_total{node,type}` (tokens de `router`, `input_guard`, `synthesize` y `output_guard`). Alimentan el dashboard *LangGraph-Agent Performance* y las alertas `AgentDown`, `HighLatency`, `HighErrorRate`, `High4xxRate`, `NoTraffic` | Implementado |
+| **Loki** | Con `LOKI_URL=http://localhost:3100` los logs del backend (incluido uvicorn) se envían a Loki con la etiqueta `job="langgraph-agent"`, en un hilo aparte que nunca bloquea ni rompe la app | Implementado (opt-in) |
 
-> **Nota:** el backend todavía **no expone `/metrics`** (Prometheus) ni **envía logs a Loki**. El stack está provisionado, pero los paneles de tráfico y las alertas no tendrán datos (y `AgentDown` se disparará) hasta agregar `prometheus-fastapi-instrumentator` y un handler de logs.
+Prometheus usa `host.docker.internal` para scrapear el backend del host (en Linux lo resuelve el `extra_hosts` del compose).
 
 El stack se levanta con `docker compose -f docker-compose.monitoring.yml up -d`.
 
@@ -239,7 +239,7 @@ Las preguntas deben tener al menos 10 caracteres. Recargá la página: el histor
 docker compose -f docker-compose.monitoring.yml up -d
 ```
 
-Levanta LangFuse, Prometheus, Grafana, Tempo y Loki (puertos en la tabla de [Observabilidad](#observabilidad)). Para ver trazas en LangFuse, creá un proyecto en `http://localhost:3000`, copiá sus claves a `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` en el `.env` y reiniciá el backend. Las trazas OpenTelemetry llegan a Tempo y se ven en Grafana (`http://localhost:3001`). Si LangFuse ocupa el puerto 3000, levantá el frontend con `npm run dev -- -p 3002`.
+Levanta LangFuse, Prometheus, Grafana, Tempo y Loki (puertos en la tabla de [Observabilidad](#observabilidad)). Para ver trazas en LangFuse, creá un proyecto en `http://localhost:3000`, copiá sus claves a `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` en el `.env` y reiniciá el backend. Para el resto, agregá al `.env` `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317` (trazas en Tempo) y `LOKI_URL=http://localhost:3100` (logs en Loki) y reiniciá el backend. Todo se ve en Grafana (`http://localhost:3001`) y las métricas en `http://localhost:8000/metrics`. Si LangFuse ocupa el puerto 3000, levantá el frontend con `npm run dev -- -p 3002`.
 
 ### 10. Tests y evals
 
@@ -257,7 +257,7 @@ uv run python tests/eval_runner.py --guards-only   # evals contra el LLM (usa Op
 | Banner "No se pudo conectar" / HTTP 502 en `/api/chat` | El backend no está corriendo, o `BACKEND_URL` en `frontend/.env.local` no apunta a él |
 | `422` al preguntar | La pregunta tiene menos de 10 o más de 2000 caracteres |
 | `GET / 404` en el log del backend | Es normal: la API no tiene ruta en `/`. La interfaz está en el puerto 3000 |
-| Errores repetidos de `localhost:4317` en el backend | OpenTelemetry intenta exportar a Tempo y no está levantado. Es inofensivo; se evita levantando el stack del paso 9 |
+| Errores de exportación a `localhost:4317` | Tenés `OTEL_EXPORTER_OTLP_ENDPOINT` definido pero Tempo no está levantado: levantá el stack del paso 9 o quitá la variable |
 | `[mcp] Error al conectar web-search` | Falló el subproceso de búsqueda web. Probalo aislado con `uv run python -m backend.mcp.servers.web_search` |
 | Puerto 3000 ocupado | Lo usa LangFuse si levantaste el stack de monitoreo: `npm run dev -- -p 3002` |
 

@@ -21,10 +21,14 @@ from backend.memory import load_history
 from backend.tracing import init_langfuse
 from backend.otel import init_tracing, instrument_fastapi
 from backend.mcp.client import init_mcp, shutdown_mcp
+from backend.metrics import setup_metrics
+from backend.logging_setup import init_logging, shutdown_logging
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    init_logging()
+
     # Tracing (OTel + LangFuse)
     init_tracing()
     instrument_fastapi(app)
@@ -34,6 +38,7 @@ async def lifespan(app: FastAPI):
     await init_mcp()
     yield
     await shutdown_mcp()
+    shutdown_logging()
 
 
 app = FastAPI(
@@ -42,6 +47,8 @@ app = FastAPI(
     description="Agente RAG con LangGraph sobre documentación técnica.",
     lifespan=lifespan,
 )
+
+setup_metrics(app)  # GET /metrics (Prometheus)
 
 
 # ── Schemas ──────────────────────────────────────────────────

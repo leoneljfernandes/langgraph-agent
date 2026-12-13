@@ -6,6 +6,7 @@ from langchain_core.callbacks.manager import adispatch_custom_event
 from openai import AsyncOpenAI
 
 from backend.config import settings
+from backend.metrics import record_llm_usage
 from backend.agent.state import AgentState
 
 SYSTEM_PROMPT = """Eres un asistente de documentación técnica especializado en LangChain, LangGraph, MCP y el ecosistema de agentes LLM.
@@ -68,10 +69,13 @@ async def synthesize_node(state: AgentState) -> AgentState:
         temperature=0.3,
         max_tokens=2000,
         stream=True,
+        stream_options={"include_usage": True},  # el último chunk trae usage
     )
 
     parts: list[str] = []
     async for chunk in stream:
+        if getattr(chunk, "usage", None):
+            record_llm_usage("synthesize", chunk.usage)
         if not chunk.choices:
             continue
         delta = chunk.choices[0].delta.content or ""
