@@ -43,4 +43,16 @@ def init_langfuse() -> None:
         )
 
 
-__all__ = ["export_to_langfuse", "init_langfuse"]
+def init_telemetry() -> None:
+    """`init_tracing()` y luego `init_langfuse()`, en ese orden.
+
+    Para los entrypoints fuera de FastAPI (CLI, evals): sin esto, con claves de
+    LangFuse las generations quedan huérfanas, sin el span raíz `agent.run`.
+    """
+    from backend import otel
+
+    otel.init_tracing()
+    init_langfuse()
+
+
+__all__ = ["export_to_langfuse", "init_langfuse", "init_telemetry"]

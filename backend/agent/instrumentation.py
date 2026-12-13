@@ -16,6 +16,7 @@ from opentelemetry import trace
 from opentelemetry.trace import Span, Status, StatusCode
 
 from backend.agent.state import AgentState
+from backend.config import settings
 
 AGENT_SCOPE = "langgraph-agent.agent"
 
@@ -79,13 +80,16 @@ def agent_run_span(
 
     Los atributos `langfuse.trace.*` y `session.id` le dan nombre, sesión e
     input a la traza en LangFuse. La salida se escribe con `set_run_output`.
+    El texto de la pregunta solo se agrega con LangFuse activo: sin LangFuse
+    no tiene destino y no debe viajar a Tempo.
     """
     attributes = {
         "langfuse.trace.name": "agent_pipeline",
-        "langfuse.trace.input": question,
-        "langfuse.observation.input": question,
         "agent.entrypoint": entrypoint,
     }
+    if settings.langfuse_enabled:
+        attributes["langfuse.trace.input"] = question
+        attributes["langfuse.observation.input"] = question
     if session_id:
         attributes["session.id"] = session_id
     with _tracer().start_as_current_span("agent.run", attributes=attributes) as span:
@@ -93,7 +97,9 @@ def agent_run_span(
 
 
 def set_run_output(span: Span, response: str) -> None:
-    """Escribe la respuesta final sobre el span raíz."""
+    """Escribe la respuesta final sobre el span raíz (solo con LangFuse activo)."""
+    if not settings.langfuse_enabled:
+        return
     span.set_attribute("langfuse.trace.output", response)
     span.set_attribute("langfuse.observation.output", response)
 

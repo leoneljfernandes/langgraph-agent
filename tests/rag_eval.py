@@ -38,6 +38,7 @@ from ragas.metrics.collections import (
 )
 
 from backend.config import settings
+from backend.tracing import init_telemetry
 from backend.embeddings import embed_text
 from backend.supabase_client import match_embeddings
 from backend.llm import ask_llm, SYSTEM_RAG_PROMPT
@@ -391,6 +392,9 @@ async def main() -> None:
         help="Ruta al archivo de golden queries",
     )
     args = parser.parse_args()
+
+    # Igual que el backend: las llamadas al LLM quedan trazadas (Tempo/LangFuse)
+    init_telemetry()
 
     if not settings.openrouter_api_key:
         print("❌ OPENROUTER_API_KEY no configurada. Configurá el .env primero.")

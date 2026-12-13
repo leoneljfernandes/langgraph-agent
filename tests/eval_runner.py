@@ -34,6 +34,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from backend.config import settings
+from backend.tracing import init_telemetry
 from backend.guardrails.input import check_input
 from backend.agent.nodes.router import router_node as router_fn
 from backend.agent.state import AgentState
@@ -486,6 +487,9 @@ async def main() -> None:
         help="Ruta al archivo de golden queries",
     )
     args = parser.parse_args()
+
+    # Igual que el backend: las llamadas al LLM quedan trazadas (Tempo/LangFuse)
+    init_telemetry()
 
     queries = load_golden_queries(args.queries)
     print(f"📋 Cargadas {len(queries)} golden queries")

@@ -35,6 +35,13 @@ NODES = {"node.input_guard", "node.router", "node.rag_tool", "node.web_search",
          "node.gather", "node.synthesize", "node.output_guard"}
 
 
+@pytest.fixture
+def langfuse_on(monkeypatch):
+    """LangFuse "activo" solo en settings: ningún test llega a crear un cliente real."""
+    monkeypatch.setattr(settings, "langfuse_public_key", "pk")
+    monkeypatch.setattr(settings, "langfuse_secret_key", "sk")
+
+
 def by_name(spans):
     return {s.name: s for s in spans.get_finished_spans()}
 
@@ -73,7 +80,7 @@ def test_node_exception_marks_span_error(spans):
     assert [e.name for e in span.events] == ["exception"]
 
 
-def test_agent_run_span_attributes(spans):
+def test_agent_run_span_attributes(spans, langfuse_on):
     with agent_run_span("stream", "s1", "¿pregunta?"):
         pass
     attrs = by_name(spans)["agent.run"].attributes
@@ -89,7 +96,7 @@ def test_agent_run_span_without_session_has_no_session_id(spans):
     assert "session.id" not in by_name(spans)["agent.run"].attributes
 
 
-def test_ask_opens_root_span_with_output(spans, stub_services, monkeypatch):
+def test_ask_opens_root_span_with_output(spans, stub_services, langfuse_on, monkeypatch):
     monkeypatch.setattr(router, "_get_client", lambda: FakeRouterClient("rag"))
     result = asyncio.run(ask("¿Qué es StateGraph?"))
     found = by_name(spans)
@@ -99,7 +106,7 @@ def test_ask_opens_root_span_with_output(spans, stub_services, monkeypatch):
     assert found["node.synthesize"].parent.span_id == found["agent.run"].context.span_id
 
 
-def test_stream_opens_root_span_with_output(spans, monkeypatch):
+def test_stream_opens_root_span_with_output(spans, langfuse_on, monkeypatch):
     monkeypatch.setattr(synth_mod, "_get_client", lambda: FakeOpenAI(["Hola ", "mundo"]))
 
     async def no_save(*a, **kw):
@@ -111,6 +118,58 @@ def test_stream_opens_root_span_with_output(spans, monkeypatch):
     assert attrs["agent.entrypoint"] == "stream"
     assert attrs["session.id"] == "s1"
     assert attrs["langfuse.trace.output"] == "Hola mundo"
+
+
+def test_run_span_omits_question_and_answer_without_langfuse(spans, stub_services, monkeypatch):
+    # Sin LangFuse, el texto de la pregunta y la respuesta no viaja a Tempo
+    monkeypatch.setattr(router, "_get_client", lambda: FakeRouterClient("rag"))
+    asyncio.run(ask("¿Qué es StateGraph?", session_id=None))
+    attrs = by_name(spans)["agent.run"].attributes
+    assert not [k for k in attrs if k.endswith((".input", ".output"))]
+    assert attrs["langfuse.trace.name"] == "agent_pipeline"
+    assert attrs["agent.entrypoint"] == "ask"
+
+
+def test_stream_ends_with_error_when_root_span_fails(spans, monkeypatch):
+    # Si abrir el span raíz falla, el consumidor recibe `error` y no se queda colgado
+    def broken(*a, **kw):
+        raise RuntimeError("sin span")
+
+    monkeypatch.setattr(stream_mod, "agent_run_span", broken)
+    events = run_stream(build_graph(), base_state())
+    assert events == [("error", {"message": "sin span"})]
+
+
+def test_stream_exception_marks_root_span_error(spans, monkeypatch):
+    async def boom(**kw):
+        raise RuntimeError("LLM caído")
+
+    monkeypatch.setattr(synth_mod, "_get_client",
+                        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=boom))))
+    events = run_stream(build_graph(), base_state())
+    assert events[-1][0] == "error"
+    root = by_name(spans)["agent.run"]
+    assert root.status.status_code == StatusCode.ERROR
+    assert "exception" in [e.name for e in root.events]
+
+
+def test_cli_ask_initializes_tracing_before_asking(monkeypatch):
+    from backend import cli, tracing
+    import backend.agent as agent_pkg
+
+    calls = []
+    monkeypatch.setattr(otel, "init_tracing", lambda: calls.append("init_tracing"))
+    monkeypatch.setattr(tracing, "init_langfuse", lambda: calls.append("init_langfuse"))
+
+    async def fake_ask(q, session_id=None):
+        calls.append("ask")
+        return SimpleNamespace(route="rag", answer="ok", citations=[])
+
+    monkeypatch.setattr(agent_pkg, "ask", fake_ask)
+    answers = iter(["¿Qué es StateGraph?", "salir"])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    cli._ask()
+    assert calls == ["init_tracing", "init_langfuse", "ask"]
 
 
 def test_current_trace_id(spans):

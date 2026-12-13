@@ -53,6 +53,10 @@ def _ask():
     """Modo interactivo: preguntale al agente desde la terminal."""
     import asyncio
     from backend.agent import ask
+    from backend.tracing import init_telemetry
+
+    # Igual que el lifespan de FastAPI: provider global antes que LangFuse
+    init_telemetry()
 
     session_id = "cli-session"
     print("🧠 LangGraph-Agent interactivo (escribí 'salir' para terminar)\n")

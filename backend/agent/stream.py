@@ -72,13 +72,15 @@ async def _run_graph(
     re-ejecuta: si ese evento no llega, se emite `error` y no se guarda nada.
 
     Todo corre dentro del span raíz `agent.run`. La tarea copia el contexto al
-    crearse, así que el span cuelga del request HTTP que la lanzó.
+    crearse, así que el span cuelga del request HTTP que la lanzó. Una
+    excepción que sale del `with` la registra el propio span (status ERROR).
     """
     final_state: AgentState | None = None
-    with agent_run_span(
-        "stream", initial_state.get("session_id"), initial_state["question"]
-    ) as span:
-        try:
+    try:
+        # Dentro del try: si abrir el span falla, la cola igual se cierra.
+        with agent_run_span(
+            "stream", initial_state.get("session_id"), initial_state["question"]
+        ) as span:
             async for event in agent.astream_events(initial_state, config, version="v2"):
                 kind = event.get("event", "")
                 name = event.get("name", "")
@@ -148,15 +150,13 @@ async def _run_graph(
                 "hallucination_warning": final_state.get("hallucination_warning"),
             }))
 
-        except Exception as e:
-            # La excepción no sale del span: se registra a mano
-            span.record_exception(e)
-            span.set_status(Status(StatusCode.ERROR, str(e)))
-            logger.exception("Error durante el streaming del agente")
-            queue.put_nowait(_sse("error", {"message": str(e)}))
-        finally:
-            # Siempre se cierra la cola, también si la tarea se cancela.
-            queue.put_nowait(None)
+    except Exception as e:
+        # Si el span raíz llegó a abrirse, ya registró la excepción (status ERROR)
+        logger.exception("Error durante el streaming del agente")
+        queue.put_nowait(_sse("error", {"message": str(e)}))
+    finally:
+        # Siempre se cierra la cola, también si la tarea se cancela.
+        queue.put_nowait(None)
 
 
 def _sse(event: str, data: dict) -> str:
