@@ -91,8 +91,8 @@
         "overrides": [
           {
             "matcher": {
-              "id": "byName",
-              "options": "traceID"
+              "id": "byRegexp",
+              "options": "^(traceID|Trace ID)$"
             },
             "properties": [
               {
@@ -161,8 +161,8 @@
         "overrides": [
           {
             "matcher": {
-              "id": "byName",
-              "options": "traceID"
+              "id": "byRegexp",
+              "options": "^(traceID|Trace ID)$"
             },
             "properties": [
               {
@@ -231,8 +231,8 @@
         "overrides": [
           {
             "matcher": {
-              "id": "byName",
-              "options": "traceID"
+              "id": "byRegexp",
+              "options": "^(traceID|Trace ID)$"
             },
             "properties": [
               {
@@ -301,8 +301,8 @@
         "overrides": [
           {
             "matcher": {
-              "id": "byName",
-              "options": "traceID"
+              "id": "byRegexp",
+              "options": "^(traceID|Trace ID)$"
             },
             "properties": [
               {
@@ -347,9 +347,8 @@
       },
       "targets": [
         {
-          "queryType": "traceql",
+          "queryType": "traceId",
           "query": "$trace_id",
-          "limit": 20,
           "refId": "A",
           "datasource": {
             "type": "tempo",

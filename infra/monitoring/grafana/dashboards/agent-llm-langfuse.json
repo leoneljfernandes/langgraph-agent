@@ -224,7 +224,7 @@
     {
       "type": "timeseries",
       "title": "Costo por día y modelo",
-      "description": "Costo diario por modelo (providedModelName).",
+      "description": "Costo diario por modelo (providedModelName). Siempre muestra los últimos 7 días, sin importar el rango del dashboard.",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "langfuse"
@@ -313,12 +313,13 @@
           }
         }
       ],
+      "timeFrom": "7d",
       "id": 4
     },
     {
       "type": "timeseries",
       "title": "Tokens por día",
-      "description": "Tokens de entrada y de salida por día.",
+      "description": "Tokens de entrada y de salida por día. Siempre muestra los últimos 7 días, sin importar el rango del dashboard.",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "langfuse"
@@ -399,6 +400,7 @@
           "sort": "desc"
         }
       },
+      "timeFrom": "7d",
       "id": 5
     },
     {

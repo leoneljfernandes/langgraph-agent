@@ -115,3 +115,11 @@ def test_compose_passes_only_langfuse_variables_to_grafana():
     assert env["LANGFUSE_SECRET_KEY"] == "${LANGFUSE_SECRET_KEY:-}"
     assert env["GF_PLUGINS_PREINSTALL_SYNC"] == "yesoreyeram-infinity-datasource"
     assert "GF_INSTALL_PLUGINS" not in env
+
+
+def test_dashboards_removed_from_repo_are_removed_from_grafana():
+    # Con disableDeletion: true, un dashboard cuyo JSON se borró (p. ej.
+    # agent-performance.json) sigue vivo en el volumen grafana-data
+    doc = yaml.safe_load((GRAFANA / "dashboards.yml").read_text())
+    [provider] = doc["providers"]
+    assert provider["disableDeletion"] is False

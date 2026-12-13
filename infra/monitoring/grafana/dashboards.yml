@@ -6,7 +6,8 @@ providers:
     orgId: 1
     folder: "LangGraph-Agent"
     type: file
-    disableDeletion: true
+    # false: si se borra un JSON del repo, Grafana borra el dashboard del volumen
+    disableDeletion: false
     editable: true
     options:
       path: /etc/grafana/dashboards

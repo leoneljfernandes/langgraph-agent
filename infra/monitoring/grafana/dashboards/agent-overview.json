@@ -477,7 +477,7 @@
     {
       "type": "bargauge",
       "title": "Tiempo medio por nodo",
-      "description": "Duración media de cada nodo del grafo.",
+      "description": "Duración media de cada nodo del grafo en el rango del dashboard.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -490,7 +490,7 @@
       },
       "targets": [
         {
-          "expr": "sum by (node) (rate(agent_node_duration_seconds_sum[$__rate_interval])) / sum by (node) (rate(agent_node_duration_seconds_count[$__rate_interval]))",
+          "expr": "sum by (node) (increase(agent_node_duration_seconds_sum[$__range])) / sum by (node) (increase(agent_node_duration_seconds_count[$__range]))",
           "legendFormat": "{{node}}",
           "range": false,
           "instant": true,
@@ -858,7 +858,7 @@
     {
       "type": "timeseries",
       "title": "Similitud top-1 (p50)",
-      "description": "Mediana de la similitud del mejor chunk (solo búsquedas con resultados), ventanas de 15 min.",
+      "description": "Mediana de la similitud coseno del mejor chunk (0 a 1, solo búsquedas con resultados), ventanas de 15 min.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -884,9 +884,10 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percentunit",
+          "unit": "none",
           "decimals": 2,
-          "min": 0
+          "min": 0,
+          "max": 1
         },
         "overrides": []
       },

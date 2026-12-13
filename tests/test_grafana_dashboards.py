@@ -197,6 +197,20 @@ def test_llm_errors_panel_names_the_nodes_that_count_them():
     assert titles == ["Errores del LLM en guards y router (fail-open)"]
 
 
+def test_mean_node_time_survives_when_traffic_stops():
+    # rate() de 1 min se vuelve 0/0 = NaN al minuto de la última corrida
+    overview = load("agent-overview.json")
+    assert exprs(overview, "Tiempo medio por nodo") == [
+        "sum by (node) (increase(agent_node_duration_seconds_sum[$__range]))"
+        " / sum by (node) (increase(agent_node_duration_seconds_count[$__range]))"
+    ]
+
+
+def test_similarity_is_a_plain_ratio_between_0_and_1():
+    defaults = panel(load("agent-overview.json"), "Similitud top-1 (p50)")["fieldConfig"]["defaults"]
+    assert (defaults["unit"], defaults["decimals"], defaults["min"], defaults["max"]) == ("none", 2, 0, 1)
+
+
 # ── Tempo ────────────────────────────────────────────────────
 
 
@@ -210,11 +224,17 @@ def test_trace_tables_use_traceql_and_link_to_selected_trace():
     for table in tables:
         [target] = table["targets"]
         assert target["queryType"] == "traceql", table["title"]
-        links = json.dumps(table["fieldConfig"])
-        assert "var-trace_id=${__value.raw}" in links, table["title"]
+        [override] = table["fieldConfig"]["overrides"]
+        # El frame trae el campo `traceID`, pero Grafana lo muestra como "Trace ID"
+        assert override["matcher"] == {"id": "byRegexp", "options": "^(traceID|Trace ID)$"}
+        assert "var-trace_id=${__value.raw}" in json.dumps(override), table["title"]
 
     [viewer] = [p for p in panels(traces) if p["type"] == "traces"]
-    assert viewer["targets"][0]["query"] == "$trace_id"
+    # queryType traceId: el backend de Tempo rechaza un trace ID suelto como TraceQL
+    assert {k: viewer["targets"][0][k] for k in ("queryType", "query")} == {
+        "queryType": "traceId",
+        "query": "$trace_id",
+    }
 
 
 def test_slow_nodes_regex_is_valid_traceql():
@@ -295,3 +315,12 @@ def test_langfuse_dashboard_links_to_langfuse_cloud():
     dash = load("agent-llm-langfuse.json")
     [text] = [p for p in panels(dash) if p["type"] == "text"]
     assert "https://us.cloud.langfuse.com" in text["options"]["content"]
+
+
+def test_daily_langfuse_panels_look_at_the_last_7_days():
+    # Con el rango por defecto (1 h) una agregación por día queda vacía o en una barra
+    dash = load("agent-llm-langfuse.json")
+    for title in ("Costo por día y modelo", "Tokens por día"):
+        p = panel(dash, title)
+        assert p["timeFrom"] == "7d", title
+        assert "7 días" in p["description"], title
