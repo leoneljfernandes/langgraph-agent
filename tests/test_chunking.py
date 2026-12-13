@@ -1,5 +1,7 @@
 """Tests del chunker de markdown (sin red ni API keys)."""
 
+import pytest
+
 from backend.chunking import Chunk, split_markdown
 
 PARAS = "\n\n".join(f"Párrafo {i}. " + "palabra " * 30 for i in range(10))
@@ -100,3 +102,31 @@ def test_no_overlap_after_code_block():
 def test_empty_and_tiny_text():
     assert split_markdown("   ", chunk_size=800, overlap=200) == []
     assert split_markdown("corto", chunk_size=800, overlap=200) == []
+
+
+LIST = "\n".join(f"- Elemento {i}: descripción breve del elemento" for i in range(30))
+TABLE = "| Nombre | Uso |\n|---|---|\n" + "\n".join(
+    f"| opcion_{i} | configura el valor {i} |" for i in range(30)
+)
+
+
+@pytest.mark.parametrize("block", [LIST, TABLE], ids=["lista", "tabla"])
+def test_oversized_list_and_table_keep_their_lines(block):
+    # min_chars=0: aquí se prueba el corte, no el filtro de chunks cortos
+    chunks = split_markdown(block, chunk_size=300, overlap=0, min_chars=0)
+    assert len(chunks) > 1
+    assert all(len(c.text) <= 300 for c in chunks)
+    assert "\n".join(c.text for c in chunks) == block
+
+
+def test_overlap_keeps_line_breaks_in_oversized_list():
+    chunks = split_markdown(LIST, chunk_size=300, overlap=100)
+    assert all(len(c.text) <= 300 for c in chunks)
+    assert all("\n- Elemento" in c.text for c in chunks)
+    assert all(n.text.startswith(_tail(p.text, 100)) for p, n in zip(chunks, chunks[1:]))
+
+
+def test_short_code_only_section_is_kept():
+    code = "```bash\npip install -U langgraph\n```"
+    chunks = split_markdown(f"## Install\n\n{code}", chunk_size=800, overlap=200)
+    assert chunks == [Chunk(code, "Install")]

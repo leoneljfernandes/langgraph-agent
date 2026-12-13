@@ -56,9 +56,14 @@ def split_markdown(
         chunks.extend(
             Chunk(body, headings)
             for body in _pack(atoms, chunk_size, overlap)
-            if len(body) >= min_chars
+            # El código se conserva aunque sea corto (p. ej. un comando de instalación)
+            if len(body) >= min_chars or _has_fence(body)
         )
     return chunks
+
+
+def _has_fence(text: str) -> bool:
+    return any(FENCE.match(line) for line in text.split("\n"))
 
 
 def _sections(text: str) -> list[tuple[str, list[_Block]]]:
@@ -117,8 +122,21 @@ def _fit(block: _Block, chunk_size: int, overlap: int) -> list[_Block]:
     if block.is_code:
         return _split_code(block.text, chunk_size)
 
+    # Primero por líneas, para no aplastar listas ni tablas
     atoms: list[_Block] = []
-    for sentence in _SENTENCE_END.split(block.text):
+    for line in block.text.split("\n"):
+        if len(line) <= chunk_size:
+            atoms.append(_Block(line, sep="\n"))
+        else:
+            atoms.extend(_split_line(line, chunk_size))
+    atoms[0] = _Block(atoms[0].text)
+    return atoms
+
+
+def _split_line(line: str, chunk_size: int) -> list[_Block]:
+    """Parte una línea demasiado larga por oraciones y, si hace falta, por palabras."""
+    atoms: list[_Block] = []
+    for sentence in _SENTENCE_END.split(line):
         if len(sentence) <= chunk_size:
             atoms.append(_Block(sentence, sep=" "))
             continue
@@ -128,7 +146,7 @@ def _fit(block: _Block, chunk_size: int, overlap: int) -> list[_Block]:
                 _Block(word[i : i + chunk_size], sep=" ")
                 for i in range(0, len(word), chunk_size)
             )
-    atoms[0] = _Block(atoms[0].text)
+    atoms[0] = _Block(atoms[0].text, sep="\n")
     return atoms
 
 
