@@ -37,11 +37,10 @@ from ragas.metrics.collections import (
     AnswerRelevancy,
 )
 
+from backend.agent import ask as agent_ask
+from backend.agent.nodes.output_guard import HALLUCINATION_NOTE_MARKER
 from backend.config import settings
 from backend.tracing import init_telemetry
-from backend.embeddings import embed_text
-from backend.supabase_client import match_embeddings
-from backend.llm import ask_llm, SYSTEM_RAG_PROMPT
 
 
 # ── Inicialización RAGAS ────────────────────────────────────
@@ -94,52 +93,19 @@ def load_rag_queries(path: str | None = None) -> list[dict]:
 # ── Ejecución del agente ────────────────────────────────────
 
 async def run_agent(question: str) -> dict:
-    """Ejecuta el pipeline RAG completo y devuelve respuesta + contextos.
+    """Ejecuta el agente real (el grafo LangGraph) y devuelve respuesta + contextos.
 
-    Esto es el mismo pipeline que usa el endpoint /api/ask,
-    pero invocado directamente para evaluación.
+    Sin `session_id`: no carga ni guarda historial. La respuesta se corta antes de
+    la nota de alucinación: se evalúa el texto del modelo, no el aviso del guard.
     """
-    # 1. Embedding
-    query_embedding = await embed_text(question)
-
-    # 2. Buscar en pgvector
-    results = await match_embeddings(
-        embedding=query_embedding,
-        match_threshold=settings.similarity_threshold,
-        match_count=settings.top_k,
-    )
-
-    # 3. Armar contexto
-    contexts = [r["content"] for r in results]
-    context_parts = []
-    for i, r in enumerate(results, start=1):
-        source = f"[{i}] {r.get('title', 'Documento')}"
-        if r.get("source_url"):
-            source += f" ({r['source_url']})"
-        context_parts.append(f"Fragmento {i}:\n{r['content']}\n\nFuente: {source}")
-
-    context = "\n---\n".join(context_parts)
-
-    if not results:
-        return {
-            "answer": "No encontré información relevante en la documentación disponible.",
-            "contexts": [],
-            "sources": [],
-        }
-
-    # 4. Consultar al LLM
-    system_prompt = SYSTEM_RAG_PROMPT.format(context=context, question=question)
-    answer = await ask_llm(
-        system_prompt=system_prompt,
-        user_prompt=question,
-    )
-
+    result = await agent_ask(question)
     return {
-        "answer": answer,
-        "contexts": contexts,
+        "answer": result.answer.split(HALLUCINATION_NOTE_MARKER)[0],
+        "contexts": result.contexts,
+        "route": result.route,
         "sources": [
-            {"title": r.get("title", ""), "source_url": r.get("source_url", "")}
-            for r in results
+            {"title": c.get("title", ""), "source_url": c.get("source_url", "")}
+            for c in result.citations
         ],
     }
 
@@ -225,12 +191,15 @@ async def eval_rag_query(
     contexts = agent_result["contexts"]
 
     if not contexts:
-        # Retrieval vacío (nada superó el umbral de similitud): RAGAS no puede puntuar sin
-        # contextos. Es un fallo real del retrieval, así que cuenta como 0 y no como error.
-        print("  ⚠️  Sin fragmentos recuperados: se puntúa 0")
+        # Sin contextos (retrieval vacío, búsqueda web sin resultados o pregunta bloqueada
+        # por el input guard) RAGAS no puede puntuar. Es un fallo real del agente, así que
+        # cuenta como 0 y no como error.
+        cause = f"ruta {agent_result['route']}" if agent_result["route"] else "bloqueada por el input guard"
+        print(f"  ⚠️  Sin contextos ({cause}): se puntúa 0")
         return {
             "id": query["id"],
             "question": question[:80],
+            "route": agent_result["route"],
             "faithfulness": 0.0,
             "context_precision": 0.0,
             "context_recall": 0.0,
@@ -260,6 +229,7 @@ async def eval_rag_query(
     return {
         "id": query["id"],
         "question": question[:80],
+        "route": agent_result["route"],
         "faithfulness": round(faithfulness, 4),
         "context_precision": round(precision, 4),
         "context_recall": round(recall, 4),

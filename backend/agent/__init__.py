@@ -27,7 +27,17 @@ class AgentResult:
     route: str = "rag"
     route_reason: str = ""
     chunks_count: int = 0
+    # Textos en los que se apoyó la respuesta, en el orden de las citas (evals).
+    contexts: list[str] = field(default_factory=list)
+    hallucination_warning: str | None = None
     trace_id: str | None = None
+
+
+def _build_contexts(chunks: list[dict], web_results: list[dict]) -> list[str]:
+    """Mismo orden que `build_citations`: primero la documentación, luego la web."""
+    return [c["content"] for c in chunks] + [
+        f"{r.get('title', 'Sin título')}\n{r.get('snippet', '')}" for r in web_results
+    ]
 
 
 async def ask(question: str, session_id: str | None = None) -> AgentResult:
@@ -70,5 +80,9 @@ async def ask(question: str, session_id: str | None = None) -> AgentResult:
         route=result.get("route", "rag"),
         route_reason=result.get("route_reason", ""),
         chunks_count=len(result.get("retrieved_chunks", [])),
+        contexts=_build_contexts(
+            result.get("retrieved_chunks", []), result.get("web_results", [])
+        ),
+        hallucination_warning=result.get("hallucination_warning"),
         trace_id=trace_id,
     )

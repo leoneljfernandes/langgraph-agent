@@ -12,6 +12,9 @@ from backend.agent.state import AgentState
 from backend.guardrails.output import check_hallucination, ensure_citations
 from backend.metrics import HALLUCINATION_WARNINGS
 
+# Inicio de la nota que agrega el guard; las evals cortan la respuesta acá.
+HALLUCINATION_NOTE_MARKER = "\n\n---\n⚠️ **Nota:**"
+
 
 async def output_guard_node(state: AgentState) -> AgentState:
     """Verifica y mejora la respuesta antes de entregarla."""
@@ -32,9 +35,9 @@ async def output_guard_node(state: AgentState) -> AgentState:
     if warning:
         HALLUCINATION_WARNINGS.inc()
         response += (
-            f"\n\n---\n⚠️ **Nota:** Se detectó una posible afirmación "
-            f"no verificada en los documentos disponibles. "
-            f"Verificá la información con la fuente oficial."
+            f"{HALLUCINATION_NOTE_MARKER} Se detectó una posible afirmación "
+            "no verificada en los documentos disponibles. "
+            "Verificá la información con la fuente oficial."
         )
 
     return {
