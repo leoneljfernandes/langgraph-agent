@@ -6,8 +6,8 @@ OK = {"passed": True}
 BAD = {"passed": False}
 
 
-def check(g=(), r=(), rag=(), mg=90, mr=75, mf=0.7):
-    return check_thresholds(list(g), list(r), list(rag), mg, mr, mf)
+def check(g=(), r=(), rag=(), mg=90, mr=75, mf=0.7, web=()):
+    return check_thresholds(list(g), list(r), list(rag), mg, mr, mf, web_results=list(web))
 
 
 def test_all_good():
@@ -46,3 +46,19 @@ def test_rag_summary_has_the_keys_the_report_prints_even_if_all_queries_errored(
     summary = compute_rag_summary([{"error": "boom"}])
     for key in ("avg_faithfulness", "avg_context_precision", "avg_context_recall", "avg_answer_relevancy"):
         assert key in summary
+
+
+def test_web_low_faithfulness_fails():
+    assert "web" in check(web=[{"faithfulness": 0.2, "answer_relevancy": 1, "cites_web": True}])[0]
+
+
+def test_web_citation_rate_fails():
+    assert "web" in check(web=[{"faithfulness": 1, "answer_relevancy": 1, "cites_web": False}] * 5)[0]
+
+
+def test_web_good_passes():
+    assert check(web=[{"faithfulness": 0.9, "answer_relevancy": 0.9, "cites_web": True}] * 5) == []
+
+
+def test_web_all_errors_is_a_failure():
+    assert "web" in check(web=[{"error": "boom"}])[0]

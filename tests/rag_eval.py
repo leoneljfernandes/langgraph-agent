@@ -7,6 +7,10 @@ Evalúa la calidad del pipeline RAG usando métricas objetivas:
 - context_recall: qué tanto del contexto necesario se recuperó
 - answer_relevancy: qué tan relevante es la respuesta a la pregunta
 
+Las preguntas web no tienen respuesta de referencia: `eval_web_query` las puntúa con
+faithfulness (contra los snippets web), answer_relevancy y si la respuesta cita la web
+(la batería se corre con `tests/eval_runner.py --web`).
+
 Uso:
     uv run python -m tests.rag_eval                          # Eval completa
     uv run python -m tests.rag_eval --rag-only               # Solo métricas RAG
@@ -17,7 +21,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -100,6 +106,12 @@ def load_rag_queries(path: str | None = None) -> list[dict]:
 
 # ── Ejecución del agente ────────────────────────────────────
 
+def _model_text(answer: str) -> str:
+    """La respuesta sin lo que agrega el guard (nota de alucinación y bloque de fuentes)."""
+    answer = answer.split(HALLUCINATION_NOTE_MARKER)[0]
+    return answer.split(SOURCES_BLOCK_MARKER)[0]
+
+
 async def run_agent(question: str) -> dict:
     """Ejecuta el agente real (el grafo LangGraph) y devuelve respuesta + contextos.
 
@@ -108,9 +120,8 @@ async def run_agent(question: str) -> dict:
     no lo que agrega el guard.
     """
     result = await agent_ask(question)
-    answer = result.answer.split(HALLUCINATION_NOTE_MARKER)[0]
     return {
-        "answer": answer.split(SOURCES_BLOCK_MARKER)[0],
+        "answer": _model_text(result.answer),
         "contexts": result.contexts,
         "route": result.route,
         "sources": [
@@ -247,6 +258,39 @@ async def eval_rag_query(
         "chunks_retrieved": len(contexts),
         "answer_length": len(answer),
         "answer_preview": answer[:150],
+    }
+
+
+async def eval_web_query(llm: Any, query: dict) -> dict:
+    """Evalúa una query web, sin respuesta de referencia.
+
+    Solo cuentan los resultados web: los contextos y las citas comparten orden, así
+    que los snippets web son los que corresponden a citas `kind="web"`. Sin
+    resultados web todo vale 0: es un fallo del agente (o del buscador).
+    """
+    question = query["question"]
+    result = await agent_ask(question)
+    answer = _model_text(result.answer)
+    web = [
+        (citation["index"], context)
+        for citation, context in zip(result.citations, result.contexts)
+        if citation.get("kind") == "web"
+    ]
+
+    faithfulness = relevancy = 0.0
+    if web and answer:
+        faithfulness = await score_faithfulness(llm, question, answer, [c for _, c in web])
+        relevancy = await score_answer_relevancy(llm, question, answer)
+
+    cited = {int(n) for n in re.findall(r"\[(\d+)\]", answer)}
+    return {
+        "id": query["id"],
+        "route": result.route,
+        # ragas devuelve NaN si no hay nada que verificar; un NaN pasaría cualquier umbral
+        "faithfulness": 0.0 if math.isnan(faithfulness) else round(faithfulness, 4),
+        "answer_relevancy": 0.0 if math.isnan(relevancy) else round(relevancy, 4),
+        "cites_web": any(index in cited for index, _ in web),
+        "web_results": len(web),
     }
 
 

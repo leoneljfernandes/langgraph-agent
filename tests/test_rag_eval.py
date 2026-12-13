@@ -166,3 +166,131 @@ def test_text_report_names_both_models(judge_setup, capsys):
         printer()
         out = capsys.readouterr().out
         assert settings.chat_model in out and settings.eval_judge_model in out
+
+
+# ── Respuestas web (sin referencia) ─────────────────────────
+
+WEB_CITES = [{"index": 1, "title": "Docs", "kind": "doc"}, {"index": 2, "title": "Blog", "kind": "web"}]
+
+
+@pytest.fixture
+def web_scores(monkeypatch):
+    """Juez falso: registra lo que se le pide puntuar."""
+    seen: dict = {}
+
+    async def faithfulness(llm, question, answer, contexts):
+        seen["contexts"] = contexts
+        return 0.91234567
+
+    async def relevancy(llm, question, answer):
+        return 0.8
+
+    monkeypatch.setattr(rag_eval, "score_faithfulness", faithfulness)
+    monkeypatch.setattr(rag_eval, "score_answer_relevancy", relevancy)
+    return seen
+
+
+def _eval_web(monkeypatch, result: AgentResult) -> dict:
+    monkeypatch.setattr(rag_eval, "agent_ask", fake_ask_returning(result))
+    return asyncio.run(rag_eval.eval_web_query(None, {"id": "web-x", "question": "q"}))
+
+
+def test_web_eval_scores_against_web_snippets_only(web_scores, monkeypatch):
+    out = _eval_web(monkeypatch, AgentResult(
+        answer="A [2]", citations=WEB_CITES, contexts=["chunk", "Blog\nsnippet"], route="both"))
+    assert web_scores["contexts"] == ["Blog\nsnippet"]
+    assert out == {"id": "web-x", "route": "both", "faithfulness": 0.9123,
+                   "answer_relevancy": 0.8, "cites_web": True, "web_results": 1}
+
+
+@pytest.mark.parametrize("answer", [
+    "A [1]",  # cita documentación, no la web
+    "A sin citas" + SOURCES_BLOCK_MARKER + "[2] Blog",  # el bloque lo agrega el guard
+])
+def test_web_eval_only_counts_the_models_web_citations(answer, web_scores, monkeypatch):
+    out = _eval_web(monkeypatch, AgentResult(
+        answer=answer, citations=WEB_CITES, contexts=["chunk", "Blog\nsnippet"], route="both"))
+    assert out["cites_web"] is False
+
+
+def test_web_eval_without_web_results_scores_zero_without_the_judge(monkeypatch):
+    async def fail(*a, **k):
+        raise AssertionError("no hay nada que puntuar")
+
+    monkeypatch.setattr(rag_eval, "score_faithfulness", fail)
+    monkeypatch.setattr(rag_eval, "score_answer_relevancy", fail)
+    out = _eval_web(monkeypatch, AgentResult(
+        answer="A [1]", citations=WEB_CITES[:1], contexts=["chunk"], route="web"))
+    assert out == {"id": "web-x", "route": "web", "faithfulness": 0.0,
+                   "answer_relevancy": 0.0, "cites_web": False, "web_results": 0}
+
+
+def test_web_eval_counts_an_unscorable_answer_as_zero(web_scores, monkeypatch):
+    async def nan(*a, **k):
+        return float("nan")  # ragas: la respuesta no tiene afirmaciones que verificar
+
+    monkeypatch.setattr(rag_eval, "score_faithfulness", nan)
+    out = _eval_web(monkeypatch, AgentResult(
+        answer="No encontré [2]", citations=WEB_CITES, contexts=["chunk", "w"], route="web"))
+    assert out["faithfulness"] == 0.0
+
+
+def test_web_battery_keeps_going_after_an_error(monkeypatch):
+    async def fake(llm, query):
+        if query["id"] == "a":
+            raise RuntimeError("boom")
+        return {"id": query["id"], "route": "web", "faithfulness": 1.0,
+                "answer_relevancy": 1.0, "cites_web": True, "web_results": 3}
+
+    monkeypatch.setattr(rag_eval, "eval_web_query", fake)
+    monkeypatch.setattr(rag_eval, "_init_ragas", lambda: (None, None))
+    results = asyncio.run(eval_runner.run_web_evals([
+        {"id": "a", "category": "web", "question": "q"},
+        {"id": "r", "category": "rag", "question": "q"},
+        {"id": "b", "category": "web", "question": "q"},
+    ]))
+    assert [r["id"] for r in results] == ["a", "b"] and results[0]["error"] == "boom"
+    assert eval_runner.compute_web_summary(results) == {
+        "total": 2, "evaluated": 1, "avg_faithfulness": 1.0,
+        "avg_answer_relevancy": 1.0, "citation_rate": 100.0,
+    }
+
+
+def test_reports_include_the_web_battery(judge_setup, capsys):
+    web = [{"id": "w", "route": "web", "faithfulness": 0.5, "answer_relevancy": 1.0,
+            "cites_web": False, "web_results": 3}]
+    assert eval_runner.build_json_report([], [], [], 1.0, web)["web"]["results"] == web
+    eval_runner.print_full_report([], [], [], 1.0, web)
+    out = capsys.readouterr().out
+    assert "Web (RAGAS)" in out and "[w]" in out and "Guardrails" not in out
+
+
+def test_web_flag_runs_only_the_web_battery(monkeypatch, capsys):
+    ran = []
+
+    async def web(queries):
+        ran.append("web")
+        return [{"id": "w", "route": "web", "faithfulness": 0.5, "answer_relevancy": 1.0,
+                 "cites_web": True, "web_results": 3}]
+
+    async def other(queries):
+        ran.append("other")
+        return []
+
+    monkeypatch.setattr(eval_runner, "run_web_evals", web)
+    for name in ("guardrail", "router", "rag"):
+        monkeypatch.setattr(eval_runner, f"run_{name}_evals", other)
+    monkeypatch.setattr(eval_runner, "init_telemetry", lambda: None)
+    monkeypatch.setattr(settings, "openrouter_api_key", "test-key")
+
+    monkeypatch.setattr("sys.argv", ["eval_runner.py", "--web"])
+    with pytest.raises(SystemExit):  # 0.5 < 0.6 por defecto
+        asyncio.run(eval_runner.main())
+    assert ran == ["web"]
+
+    monkeypatch.setattr("sys.argv", ["eval_runner.py", "--web", "--min-web-faithfulness", "0.4"])
+    asyncio.run(eval_runner.main())
+    monkeypatch.setattr("sys.argv", ["eval_runner.py", "--web", "--min-web-faithfulness", "0.4",
+                                     "--min-web-citation-rate", "101"])
+    with pytest.raises(SystemExit):
+        asyncio.run(eval_runner.main())
