@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import json
 import logging
 import os
 from types import SimpleNamespace
@@ -13,15 +14,20 @@ for _k in ("SUPABASE_URL", "SUPABASE_SERVICE_KEY", "OPENROUTER_API_KEY"):
 
 import anyio  # noqa: E402
 import pytest  # noqa: E402
+from langgraph.graph import END, StateGraph  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from opentelemetry import trace  # noqa: E402
 from prometheus_client import REGISTRY  # noqa: E402
 
+import backend.agent as agent_pkg  # noqa: E402
 from backend import logging_setup, metrics  # noqa: E402
+from backend.agent import AgentResult  # noqa: E402
 from backend.agent import ask as agent_ask  # noqa: E402
 from backend.agent import stream as stream_mod  # noqa: E402
 from backend.agent.graph import agent  # noqa: E402
 from backend.agent.instrumentation import instrument_node  # noqa: E402
-from backend.agent.nodes import input_guard, output_guard, rag_tool, router  # noqa: E402
+from backend.agent.nodes import input_guard, output_guard, rag_tool, router, synthesize  # noqa: E402
+from backend.agent.state import AgentState  # noqa: E402
 from backend.guardrails import input as input_rail  # noqa: E402
 from backend.guardrails import output as output_rail  # noqa: E402
 from backend.mcp.client import MCPToolError  # noqa: E402
@@ -35,7 +41,16 @@ from tests.test_mcp_client import (  # noqa: E402
     result,
     returning,
 )
-from tests.test_stream import base_state, run_stream  # noqa: E402
+from tests.test_stream import FakeOpenAI, base_state, build_graph, run_stream  # noqa: E402
+
+
+def build_spy_graph(node):
+    """Grafo mínimo que termina en `output_guard`, para ver el estado que recibe."""
+    g = StateGraph(AgentState)
+    g.add_node("output_guard", node)
+    g.set_entry_point("output_guard")
+    g.add_edge("output_guard", END)
+    return g.compile()
 
 
 def sample(name: str, **labels: str) -> float:
@@ -291,3 +306,182 @@ def test_hallucination_warning_counter(monkeypatch, warning, inc):
     before = sample("guard_hallucination_warnings_total")
     asyncio.run(output_guard.output_guard_node(base_state()))
     assert sample("guard_hallucination_warnings_total") == before + inc
+
+
+# ── trace_id en logs, estado y respuestas ───────────────────
+
+
+@pytest.fixture
+def loki(monkeypatch):
+    """Cadena real init_logging → QueueHandler → Loki, con el POST capturado.
+
+    `loki()` detiene el listener (vacía la cola) y devuelve los payloads.
+    """
+    sent = []
+    monkeypatch.setenv("LOKI_URL", "http://loki:3100")
+    monkeypatch.setattr(
+        logging_setup.httpx.Client, "post", lambda self, url, json: sent.append(json)
+    )
+    loggers = [logging.getLogger(n) for n in ("", "uvicorn", "uvicorn.error", "uvicorn.access")]
+    before = [(lg, list(lg.handlers), lg.level) for lg in loggers]
+    logging_setup.init_logging()
+
+    def payloads():
+        logging_setup.shutdown_logging()
+        return sent
+
+    yield payloads
+    logging_setup.shutdown_logging()
+    for lg, handlers, level in before:
+        lg.handlers = handlers
+        lg.setLevel(level)
+
+
+def lines(payloads, logger_name):
+    return [
+        json.loads(p["streams"][0]["values"][0][1])
+        for p in payloads
+        if p["streams"][0]["stream"]["logger"] == logger_name
+    ]
+
+
+def test_log_line_is_json_with_trace_id_inside_span(spans, loki):
+    with trace.get_tracer("t").start_as_current_span("s") as span:
+        logging.getLogger("app").info("hola")
+
+    [payload] = [p for p in loki() if p["streams"][0]["stream"]["logger"] == "app"]
+    line = json.loads(payload["streams"][0]["values"][0][1])
+    context = span.get_span_context()
+    assert line["trace_id"] == format(context.trace_id, "032x") and line["msg"] == "hola"
+    assert line["span_id"] == format(context.span_id, "016x")
+    assert line["level"] == "info" and line["logger"] == "app" and line["ts"]
+    # trace_id no es label
+    assert set(payload["streams"][0]["stream"]) == {"job", "level", "logger"}
+
+
+def test_log_line_without_span_has_empty_trace_id(loki):
+    logging.getLogger("app").info("sin span")
+
+    [line] = lines(loki(), "app")
+    assert line["trace_id"] == "" and line["span_id"] == ""
+    assert not {"route", "node", "duration_ms", "session_id"} & set(line)
+
+
+def test_log_line_carries_only_listed_extras_and_traceback(loki):
+    try:
+        raise ValueError("boom")
+    except ValueError:
+        logging.getLogger("app").exception(
+            "falló %s", "algo", extra={"node": "router", "secreto": "x"}
+        )
+
+    [line] = lines(loki(), "app")
+    assert line["node"] == "router" and "secreto" not in line
+    assert line["msg"].startswith("falló algo") and "ValueError: boom" in line["msg"]
+
+
+def test_json_formatter_without_filter_includes_exception():
+    try:
+        raise ValueError("boom")
+    except ValueError as e:
+        record = logging.LogRecord(
+            "app", logging.ERROR, __file__, 1, "x", None, (ValueError, e, e.__traceback__)
+        )
+    line = json.loads(logging_setup.JsonLineFormatter().format(record))
+    assert line["trace_id"] == "" and "ValueError: boom" in line["msg"]
+
+
+def stub_stream(monkeypatch):
+    monkeypatch.setattr(synthesize, "_get_client", lambda: FakeOpenAI(["Hola"]))
+
+    async def no_save(*a, **kw):
+        return None
+
+    monkeypatch.setattr(stream_mod, "save_exchange", no_save)
+
+
+def root_trace_id(spans) -> str:
+    [root] = [s for s in spans.get_finished_spans() if s.name == "agent.run"]
+    return format(root.context.trace_id, "032x")
+
+
+def test_done_event_includes_trace_id(spans, monkeypatch):
+    stub_stream(monkeypatch)
+    state = base_state()
+    events = run_stream(build_graph(), state)
+    name, done = events[-1]
+    assert name == "done" and len(done["trace_id"]) == 32
+    assert done["trace_id"] == root_trace_id(spans)
+    assert state["trace_id"] is None  # no muta el estado del llamador
+
+
+@pytest.mark.parametrize("entrypoint", ["ask", "stream"])
+def test_graph_state_receives_trace_id(entrypoint, spans, stub_services, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(router, "_get_client", lambda: FakeRouterClient("rag"))
+    seen = []
+
+    async def check(response, context):
+        return None
+
+    async def spy(state):
+        seen.append(state["trace_id"])
+        return await output_guard.output_guard_node(state)
+
+    monkeypatch.setattr(output_guard, "check_hallucination", check)
+    spied = build_spy_graph(spy)
+    if entrypoint == "ask":
+        monkeypatch.setattr(agent_pkg, "agent", spied)
+        result = asyncio.run(agent_ask("¿Qué es StateGraph?"))
+        assert result.trace_id == root_trace_id(spans)
+    else:
+        stub_stream(monkeypatch)
+        assert run_stream(spied, base_state(session_id=None))[-1][0] == "done"
+    assert seen == [root_trace_id(spans)]
+
+
+@pytest.mark.parametrize("entrypoint", ["ask", "stream"])
+def test_run_finished_is_logged_with_route_and_duration(
+    entrypoint, spans, loki, stub_services, monkeypatch  # noqa: F811
+):
+    monkeypatch.setattr(router, "_get_client", lambda: FakeRouterClient("web"))
+
+    async def history(session_id):
+        return []
+
+    async def no_save(*a, **kw):
+        return None
+
+    monkeypatch.setattr(agent_pkg, "load_history", history)
+    monkeypatch.setattr(agent_pkg, "save_exchange", no_save)
+    monkeypatch.setattr(stream_mod, "save_exchange", no_save)
+    if entrypoint == "ask":
+        asyncio.run(agent_ask("¿Qué es StateGraph?", session_id="s1"))
+    else:
+        run_stream(agent, base_state(session_id="s1"))
+
+    [line] = [x for x in lines(loki(), f"backend.agent{'.stream' if entrypoint == 'stream' else ''}")
+              if x["msg"] == "agent run finished"]
+    assert line["route"] == "web" and line["session_id"] == "s1"
+    assert line["duration_ms"] >= 0
+    assert line["trace_id"] == root_trace_id(spans)
+
+
+def test_stream_error_log_carries_trace_id(spans, loki):
+    class Broken:
+        def astream_events(self, *a, **kw):
+            raise RuntimeError("boom")
+
+    assert run_stream(Broken(), base_state())[-1][0] == "error"
+    [line] = lines(loki(), "backend.agent.stream")
+    assert line["trace_id"] == root_trace_id(spans)
+
+
+def test_ask_response_includes_trace_id(monkeypatch):
+    from backend import main
+
+    async def fake_ask(question, session_id=None):
+        return AgentResult(answer="ok", trace_id="a" * 32)
+
+    monkeypatch.setattr(main, "agent_ask", fake_ask)
+    response = TestClient(main.app).post("/api/ask", json={"question": "¿Qué es StateGraph?"})
+    assert response.json()["trace_id"] == "a" * 32

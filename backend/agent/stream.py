@@ -8,12 +8,20 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
+from contextlib import nullcontext
 from typing import AsyncGenerator
 
 from langgraph.graph import StateGraph
+from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
 
-from backend.agent.instrumentation import agent_run_span, set_run_output
+from backend.agent.instrumentation import (
+    agent_run_span,
+    current_trace_id,
+    log_run_finished,
+    set_run_output,
+)
 from backend.agent.state import AgentState
 from backend.memory import save_exchange
 from backend.metrics import record_agent_run
@@ -77,12 +85,17 @@ async def _run_graph(
     excepción que sale del `with` la registra el propio span (status ERROR).
     """
     final_state: AgentState | None = None
+    span = None
+    started = time.perf_counter()
     try:
         # Dentro del try: si abrir el span falla, la cola igual se cierra.
         with agent_run_span(
             "stream", initial_state.get("session_id"), initial_state["question"]
         ) as span:
-            async for event in agent.astream_events(initial_state, config, version="v2"):
+            # El llamador arma el estado antes de que exista el span: se completa aquí
+            trace_id = current_trace_id()
+            state = {**initial_state, "trace_id": trace_id}
+            async for event in agent.astream_events(state, config, version="v2"):
                 kind = event.get("event", "")
                 name = event.get("name", "")
 
@@ -150,11 +163,15 @@ async def _run_graph(
                 "citations": final_state.get("citations", []),
                 "chunks_count": len(final_state.get("retrieved_chunks", [])),
                 "hallucination_warning": final_state.get("hallucination_warning"),
+                "trace_id": trace_id,
             }))
+            log_run_finished(logger, route, session_id, started)
 
     except Exception as e:
         # Si el span raíz llegó a abrirse, ya registró la excepción (status ERROR)
-        logger.exception("Error durante el streaming del agente")
+        # Se reactiva solo como contexto, para que el log lleve su trace_id
+        with trace.use_span(span) if span else nullcontext():
+            logger.exception("Error durante el streaming del agente")
         queue.put_nowait(_sse("error", {"message": str(e)}))
     finally:
         # Siempre se cierra la cola, también si la tarea se cancela.

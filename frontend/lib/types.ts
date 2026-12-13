@@ -27,6 +27,8 @@ export type StreamEvent =
         chunks_count: number;
         /** Detalle de afirmación no respaldada (output guard), o null */
         hallucination_warning?: string | null;
+        /** Traza de la corrida (hex de 32), o null sin tracing activo */
+        trace_id?: string | null;
       };
     }
   | { event: "error"; data: { message: string } };

@@ -9,6 +9,8 @@ misma traza (mismo `trace_id`) se ve en los dos.
 from __future__ import annotations
 
 import functools
+import logging
+import time
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from typing import Literal
@@ -106,6 +108,24 @@ def set_run_output(span: Span, response: str) -> None:
         return
     span.set_attribute("langfuse.trace.output", response)
     span.set_attribute("langfuse.observation.output", response)
+
+
+def log_run_finished(
+    logger: logging.Logger, route: str | None, session_id: str | None, started: float
+) -> None:
+    """Línea de cierre de una corrida, la que alimenta el dashboard de logs.
+
+    `started` es el `time.perf_counter()` del comienzo. Se llama dentro del
+    span raíz para que la línea lleve su `trace_id`.
+    """
+    logger.info(
+        "agent run finished",
+        extra={
+            "route": route,
+            "session_id": session_id,
+            "duration_ms": round((time.perf_counter() - started) * 1000),
+        },
+    )
 
 
 def current_trace_id() -> str | None:

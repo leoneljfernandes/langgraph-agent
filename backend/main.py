@@ -76,6 +76,7 @@ class AskResponse(BaseModel):
     route: str = "rag"
     route_reason: str = ""
     session_id: str | None = None
+    trace_id: str | None = None
 
 
 # ── Endpoints ────────────────────────────────────────────────
@@ -99,6 +100,7 @@ async def ask_endpoint(req: AskRequest) -> AskResponse:
             route=result.route,
             route_reason=result.route_reason,
             session_id=req.session_id,
+            trace_id=result.trace_id,
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
@@ -112,7 +114,7 @@ async def ask_stream_endpoint(req: AskRequest):
       event: node_start  → {node, label}
       event: node_end    → {node, label}
       event: token       → {text}
-      event: done        → {response, route, citations}
+      event: done        → {response, route, citations, trace_id}
       event: error       → {message}
     """
     # Cargar historial

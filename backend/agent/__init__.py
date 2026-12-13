@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from dataclasses import dataclass, field
 
 from backend.agent.graph import agent
-from backend.agent.instrumentation import agent_run_span, set_run_output
+from backend.agent.instrumentation import (
+    agent_run_span,
+    current_trace_id,
+    log_run_finished,
+    set_run_output,
+)
 from backend.agent.state import initial_state
 from backend.memory import load_history, save_exchange
 from backend.metrics import record_agent_run
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -18,6 +27,7 @@ class AgentResult:
     route: str = "rag"
     route_reason: str = ""
     chunks_count: int = 0
+    trace_id: str | None = None
 
 
 async def ask(question: str, session_id: str | None = None) -> AgentResult:
@@ -27,14 +37,18 @@ async def ask(question: str, session_id: str | None = None) -> AgentResult:
     2. Ejecuta el grafo con el estado inicial
     3. Guarda el exchange en la base
     """
+    started = time.perf_counter()
     with agent_run_span("ask", session_id, question) as span:
+        trace_id = current_trace_id()
         # 1. Cargar historial
         history = []
         if session_id:
             history = await load_history(session_id)
 
         # 2. Ejecutar el grafo
-        result = await agent.ainvoke(initial_state(question, session_id, history))
+        result = await agent.ainvoke(
+            initial_state(question, session_id, history, trace_id=trace_id)
+        )
         response = result.get("response", "")
         set_run_output(span, response)
         record_agent_run(result, "ask")
@@ -48,10 +62,13 @@ async def ask(question: str, session_id: str | None = None) -> AgentResult:
                 metadata={"route": result.get("route")},
             )
 
+        log_run_finished(logger, result.get("route"), session_id, started)
+
     return AgentResult(
         answer=response,
         citations=result.get("citations", []),
         route=result.get("route", "rag"),
         route_reason=result.get("route_reason", ""),
         chunks_count=len(result.get("retrieved_chunks", [])),
+        trace_id=trace_id,
     )

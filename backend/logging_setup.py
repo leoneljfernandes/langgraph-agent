@@ -3,20 +3,63 @@
 Si LOKI_URL está definida (p. ej. http://localhost:3100), los logs del backend se envían
 a Loki con la etiqueta job="langgraph-agent", la que consulta el panel de Grafana.
 El envío ocurre en un hilo aparte: nunca bloquea requests ni rompe la app si Loki cae.
+Cada línea es JSON e incluye el `trace_id` del span activo (no es label: su cardinalidad
+rompería el índice de Loki).
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import queue
 import time
+from datetime import datetime, timezone
 from logging.handlers import QueueHandler, QueueListener
 
 import httpx
+from opentelemetry import trace
 
 JOB = os.getenv("OTEL_SERVICE_NAME", "langgraph-agent")
 _listener: QueueListener | None = None
+
+# Únicos `extra` que pasan a la línea JSON
+_EXTRA_FIELDS = ("route", "node", "duration_ms", "session_id")
+
+
+class TraceContextFilter(logging.Filter):
+    """Pone `trace_id` y `span_id` (hex, o "" sin span activo) en cada registro.
+
+    Va en el `QueueHandler`: corre en el hilo que loguea, donde todavía existe
+    el contexto del span; en el hilo del listener ya se perdió.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        context = trace.get_current_span().get_span_context()
+        valid = context.is_valid
+        record.trace_id = format(context.trace_id, "032x") if valid else ""
+        record.span_id = format(context.span_id, "016x") if valid else ""
+        return True
+
+
+class JsonLineFormatter(logging.Formatter):
+    """Una línea JSON por registro."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        msg = record.getMessage()
+        # Vía QueueHandler el traceback ya viene dentro del mensaje
+        if record.exc_info:
+            msg = f"{msg}\n{self.formatException(record.exc_info)}"
+        line = {
+            "ts": datetime.fromtimestamp(record.created, timezone.utc).isoformat(),
+            "level": record.levelname.lower(),
+            "logger": record.name,
+            "msg": msg,
+            "trace_id": getattr(record, "trace_id", ""),
+            "span_id": getattr(record, "span_id", ""),
+        }
+        line.update({k: record.__dict__[k] for k in _EXTRA_FIELDS if k in record.__dict__})
+        return json.dumps(line, ensure_ascii=False, default=str)
 
 
 class LokiPushHandler(logging.Handler):
@@ -48,11 +91,12 @@ def init_logging() -> None:
 
     q: queue.Queue = queue.Queue(-1)
     handler = LokiPushHandler(url)
-    handler.setFormatter(logging.Formatter("%(message)s"))
+    handler.setFormatter(JsonLineFormatter())
     _listener = QueueListener(q, handler)
     _listener.start()
 
     qh = QueueHandler(q)
+    qh.addFilter(TraceContextFilter())
     root = logging.getLogger()
     root.setLevel(logging.INFO)
     root.addHandler(qh)
