@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import sys
 import asyncio
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -20,6 +21,8 @@ from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 from mcp.types import CONNECTION_CLOSED, INVALID_REQUEST
+
+from backend.metrics import MCP_TOOL_CALLS, MCP_TOOL_DURATION
 
 # Tope por llamada: una búsqueda colgada no puede frenar el grafo. Al vencer, el SDK
 # lanza MCPError(REQUEST_TIMEOUT), que se reporta como MCPToolError sin reintentar.
@@ -280,25 +283,45 @@ class MCPClientManager:
         la llamada falla o la respuesta no trae contenido estructurado.
         """
         target = f"{server_name}/{tool_name}"
-        conn = await self._live_connection(server_name)
+        start = time.perf_counter()
+        # "failed": no se pudo conectar o el transporte falló. "tool_error": la llamada
+        # llegó y falló. None: cancelada, no se cuenta.
+        status: str | None = "failed"
         try:
-            result = await self._invoke(conn, tool_name, arguments)
-        except Exception as e:
-            if not _is_transport_error(e):
-                raise MCPToolError(f"Error al llamar a {target}: {e}") from e
-            print(f"[mcp] {server_name}: transporte caído ({e!r}), reconectando", file=sys.stderr)
-            conn = await self._live_connection(server_name, stale=conn)
+            conn = await self._live_connection(server_name)
+            reconnected = False
             try:
                 result = await self._invoke(conn, tool_name, arguments)
             except Exception as e:
-                raise MCPToolError(f"Error al llamar a {target}: {e}") from e
+                if not _is_transport_error(e):
+                    status = "tool_error"
+                    raise MCPToolError(f"Error al llamar a {target}: {e}") from e
+                print(f"[mcp] {server_name}: transporte caído ({e!r}), reconectando", file=sys.stderr)
+                conn = await self._live_connection(server_name, stale=conn)
+                reconnected = True
+                try:
+                    result = await self._invoke(conn, tool_name, arguments)
+                except Exception as e:
+                    if not _is_transport_error(e):
+                        status = "tool_error"
+                    raise MCPToolError(f"Error al llamar a {target}: {e}") from e
 
-        if result.is_error:
-            detail = " ".join(getattr(item, "text", "") for item in result.content)
-            raise MCPToolError(f"{target} devolvió un error: {detail}")
-        if result.structured_content is None:
-            raise MCPToolError(f"{target} respondió sin contenido estructurado.")
-        return result.structured_content
+            if result.is_error:
+                status = "tool_error"
+                detail = " ".join(getattr(item, "text", "") for item in result.content)
+                raise MCPToolError(f"{target} devolvió un error: {detail}")
+            if result.structured_content is None:
+                status = "tool_error"
+                raise MCPToolError(f"{target} respondió sin contenido estructurado.")
+            status = "reconnected" if reconnected else "ok"
+            return result.structured_content
+        except asyncio.CancelledError:
+            status = None
+            raise
+        finally:
+            if status is not None:
+                MCP_TOOL_CALLS.labels(tool=tool_name, status=status).inc()
+                MCP_TOOL_DURATION.labels(tool=tool_name).observe(time.perf_counter() - start)
 
     @staticmethod
     async def _invoke(conn: _MCPConnection, tool_name: str, arguments: dict | None):

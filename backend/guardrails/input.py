@@ -13,7 +13,7 @@ from openai import OpenAI
 
 from backend.config import settings
 from backend.llm import openai_client
-from backend.metrics import record_llm_usage
+from backend.metrics import record_llm_error, record_llm_usage
 
 SYSTEM_PROMPT = """Sos un guardia de seguridad para un asistente de documentación técnica especializado en LangChain, LangGraph, MCP, FastAPI, Python, y el ecosistema de agentes LLM.
 
@@ -64,6 +64,7 @@ async def check_input(question: str) -> tuple[str, str]:
         raw = resp.choices[0].message.content or "pass|default"
     except Exception as e:
         # Si falla el LLM, dejamos pasar (fail open)
+        record_llm_error("input_guard")
         return "pass", f"guard_error: {e}"
 
     parts = raw.split("|", 1)

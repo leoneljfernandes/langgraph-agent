@@ -16,6 +16,7 @@ from opentelemetry.trace import Status, StatusCode
 from backend.agent.instrumentation import agent_run_span, set_run_output
 from backend.agent.state import AgentState
 from backend.memory import save_exchange
+from backend.metrics import record_agent_run
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +127,7 @@ async def _run_graph(
 
             response = final_state.get("response", "")
             set_run_output(span, response)
+            record_agent_run(final_state, "stream")
             route = final_state.get("route", "rag")
 
             # Igual que ask(): persistir el intercambio para que la sesión tenga memoria.

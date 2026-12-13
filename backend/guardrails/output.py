@@ -13,7 +13,7 @@ from openai import OpenAI
 
 from backend.config import settings
 from backend.llm import openai_client
-from backend.metrics import record_llm_usage
+from backend.metrics import record_llm_error, record_llm_usage
 
 HALLUCINATION_PROMPT = """Sos un verificador de hechos. Compará la respuesta del asistente con el contexto documental que se le dio.
 
@@ -76,6 +76,7 @@ async def check_hallucination(response: str, context: str) -> str | None:
         raw = resp.choices[0].message.content or "ok|safe"
     except Exception:
         # Fail open: si falla el LLM, asumimos que está bien
+        record_llm_error("output_guard")
         return None
 
     parts = raw.split("|", 1)

@@ -10,6 +10,7 @@ from __future__ import annotations
 from backend.agent.history import format_history
 from backend.agent.state import AgentState
 from backend.guardrails.output import check_hallucination, ensure_citations
+from backend.metrics import HALLUCINATION_WARNINGS
 
 
 async def output_guard_node(state: AgentState) -> AgentState:
@@ -29,6 +30,7 @@ async def output_guard_node(state: AgentState) -> AgentState:
 
     # Si hay warning, lo agregamos como nota al final
     if warning:
+        HALLUCINATION_WARNINGS.inc()
         response += (
             f"\n\n---\n⚠️ **Nota:** Se detectó una posible afirmación "
             f"no verificada en los documentos disponibles. "

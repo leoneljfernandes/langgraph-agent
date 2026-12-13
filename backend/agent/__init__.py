@@ -8,6 +8,7 @@ from backend.agent.graph import agent
 from backend.agent.instrumentation import agent_run_span, set_run_output
 from backend.agent.state import initial_state
 from backend.memory import load_history, save_exchange
+from backend.metrics import record_agent_run
 
 
 @dataclass
@@ -36,6 +37,7 @@ async def ask(question: str, session_id: str | None = None) -> AgentResult:
         result = await agent.ainvoke(initial_state(question, session_id, history))
         response = result.get("response", "")
         set_run_output(span, response)
+        record_agent_run(result, "ask")
 
         # 3. Guardar en memoria
         if session_id:

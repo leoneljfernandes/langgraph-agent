@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import logging
 import os
@@ -10,9 +11,35 @@ from types import SimpleNamespace
 for _k in ("SUPABASE_URL", "SUPABASE_SERVICE_KEY", "OPENROUTER_API_KEY"):
     os.environ.setdefault(_k, "dummy")
 
+import anyio  # noqa: E402
+import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from prometheus_client import REGISTRY  # noqa: E402
 
 from backend import logging_setup, metrics  # noqa: E402
+from backend.agent import ask as agent_ask  # noqa: E402
+from backend.agent import stream as stream_mod  # noqa: E402
+from backend.agent.graph import agent  # noqa: E402
+from backend.agent.instrumentation import instrument_node  # noqa: E402
+from backend.agent.nodes import input_guard, output_guard, rag_tool, router  # noqa: E402
+from backend.guardrails import input as input_rail  # noqa: E402
+from backend.guardrails import output as output_rail  # noqa: E402
+from backend.mcp.client import MCPToolError  # noqa: E402
+from tests.test_graph_routes import FakeRouterClient, stub_services  # noqa: E402, F401
+from tests.test_mcp_client import (  # noqa: E402
+    Factory,
+    call,
+    manager_with,
+    ok,
+    raising,
+    result,
+    returning,
+)
+from tests.test_stream import base_state, run_stream  # noqa: E402
+
+
+def sample(name: str, **labels: str) -> float:
+    return REGISTRY.get_sample_value(name, labels) or 0.0
 
 
 def test_metrics_endpoint_exposes_names_used_by_alerts_and_dashboard():
@@ -29,6 +56,19 @@ def test_metrics_endpoint_exposes_names_used_by_alerts_and_dashboard():
     assert "http_requests_active" in body
     assert 'llm_token_usage_total{node="synthesize",type="prompt"}' in body
     assert 'llm_token_usage_total{node="synthesize",type="completion"}' in body
+    # Métricas de negocio: las con labels y sin muestras solo exponen HELP/TYPE
+    for name, kind in (
+        ("agent_runs_total", "counter"),
+        ("agent_node_duration_seconds", "histogram"),
+        ("llm_errors_total", "counter"),
+        ("rag_retrieved_chunks", "histogram"),
+        ("rag_top_similarity", "histogram"),
+        ("mcp_tool_calls_total", "counter"),
+        ("mcp_tool_duration_seconds", "histogram"),
+        ("guard_hallucination_warnings_total", "counter"),
+        ("guard_web_results_dropped_total", "counter"),
+    ):
+        assert f"# TYPE {name} {kind}" in body
 
 
 def test_record_llm_usage_ignores_missing_usage():
@@ -70,3 +110,184 @@ def test_otel_disabled_by_default(monkeypatch):
     importlib.reload(otel)
     assert otel.OTLP_ENDPOINT == ""
     otel.init_tracing()  # no-op: no intenta conectar a localhost:4317
+
+
+# ── Métricas de negocio ─────────────────────────────────────
+
+
+def test_histogram_buckets_match_dashboard():
+    expected = {
+        metrics.AGENT_NODE_DURATION: (0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 40),
+        metrics.RAG_RETRIEVED_CHUNKS: (0, 1, 2, 3, 4, 5),
+        metrics.RAG_TOP_SIMILARITY: (0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0),
+        metrics.MCP_TOOL_DURATION: (0.25, 0.5, 1, 2, 5, 10, 20),
+    }
+    for histogram, buckets in expected.items():
+        child = histogram.labels("x") if histogram._labelnames else histogram
+        assert child._upper_bounds == [*map(float, buckets), float("inf")]
+
+
+def test_agent_run_counter_labels(stub_services, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(router, "_get_client", lambda: FakeRouterClient("rag"))
+    labels = {"route": "rag", "guard_verdict": "pass", "entrypoint": "ask"}
+    before = sample("agent_runs_total", **labels)
+    asyncio.run(agent_ask("¿Qué es StateGraph?"))
+    assert sample("agent_runs_total", **labels) == before + 1
+
+
+@pytest.mark.parametrize("verdict", ["blocked_topic", "blocked_injection"])
+def test_blocked_run_counts_route_none(verdict, stub_services, monkeypatch):  # noqa: F811
+    async def blocked(question):
+        return verdict, "test"
+
+    monkeypatch.setattr(input_guard, "check_input", blocked)
+    labels = {"route": "none", "guard_verdict": verdict, "entrypoint": "ask"}
+    before = sample("agent_runs_total", **labels)
+    asyncio.run(agent_ask("dame una receta"))
+    assert sample("agent_runs_total", **labels) == before + 1
+
+
+def test_stream_run_counted_once(stub_services, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(router, "_get_client", lambda: FakeRouterClient("both"))
+    labels = {"route": "both", "guard_verdict": "pass", "entrypoint": "stream"}
+    before = sample("agent_runs_total", **labels)
+    events = run_stream(agent, base_state(session_id=None))
+    assert events[-1][0] == "done"
+    assert sample("agent_runs_total", **labels) == before + 1
+
+
+def test_failed_stream_run_is_not_counted(monkeypatch):
+    counted = []
+    monkeypatch.setattr(stream_mod, "record_agent_run", lambda *a: counted.append(a))
+
+    class Broken:
+        def astream_events(self, *a, **kw):
+            raise RuntimeError("boom")
+
+    assert run_stream(Broken(), base_state())[-1][0] == "error"
+    assert counted == []
+
+
+def test_node_histogram_counts_each_node(stub_services, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(router, "_get_client", lambda: FakeRouterClient("both"))
+    nodes = ["input_guard", "router", "rag_tool", "web_search", "gather", "synthesize",
+             "output_guard"]
+    name = "agent_node_duration_seconds_count"
+    before = {n: sample(name, node=n) for n in nodes}
+    asyncio.run(agent_ask("¿Qué es StateGraph?"))
+    assert {n: sample(name, node=n) - before[n] for n in nodes} == dict.fromkeys(nodes, 1)
+
+
+def test_node_histogram_counts_failed_node():
+    async def broken(state):
+        raise ValueError("boom")
+
+    name = "agent_node_duration_seconds_count"
+    before = sample(name, node="roto")
+    with pytest.raises(ValueError):
+        asyncio.run(instrument_node("roto", broken)({}))
+    assert sample(name, node="roto") == before + 1
+
+
+def run_rag(monkeypatch, results):
+    async def embed(text):
+        return [0.0]
+
+    async def match(**kw):
+        return results
+
+    monkeypatch.setattr(rag_tool, "embed_text", embed)
+    monkeypatch.setattr(rag_tool, "match_embeddings", match)
+    asyncio.run(rag_tool.rag_tool_node(base_state()))
+
+
+def test_rag_metrics_record_zero_chunks(monkeypatch):
+    zero = sample("rag_retrieved_chunks_bucket", le="0.0")
+    similarities = sample("rag_top_similarity_count")
+    run_rag(monkeypatch, [])
+    assert sample("rag_retrieved_chunks_bucket", le="0.0") == zero + 1
+    assert sample("rag_top_similarity_count") == similarities  # sin resultados no observa
+
+
+def test_rag_metrics_record_top_similarity(monkeypatch):
+    count, total = sample("rag_top_similarity_count"), sample("rag_top_similarity_sum")
+    chunks = sample("rag_retrieved_chunks_sum")
+    run_rag(monkeypatch, [{"similarity": 0.55}, {"similarity": 0.75}])
+    assert sample("rag_retrieved_chunks_sum") == chunks + 2
+    assert sample("rag_top_similarity_count") == count + 1
+    assert sample("rag_top_similarity_sum") == pytest.approx(total + 0.75)
+
+
+TOOL_ERROR = returning(result({"results": []}, is_error=True, text="motor roto"))
+DEAD = raising(anyio.ClosedResourceError())
+
+
+@pytest.mark.parametrize(
+    "behaviours, status",
+    [
+        ([ok()], "ok"),
+        ([TOOL_ERROR], "tool_error"),
+        ([returning(result(None))], "tool_error"),
+        ([raising(ValueError("respuesta rara"))], "tool_error"),
+        ([DEAD, ok()], "reconnected"),
+        ([DEAD, TOOL_ERROR], "tool_error"),
+        ([DEAD, raising(ValueError("rara"))], "tool_error"),
+        ([DEAD], "failed"),
+        ([DEAD, ConnectionError("no levanta")], "failed"),
+        ([ConnectionError("no levanta")], "failed"),
+    ],
+)
+def test_mcp_metrics_status(behaviours, status):
+    statuses = ("ok", "tool_error", "reconnected", "failed")
+
+    def calls():
+        return {s: sample("mcp_tool_calls_total", tool="web_search", status=s) for s in statuses}
+
+    before = calls()
+    duration = sample("mcp_tool_duration_seconds_count", tool="web_search")
+    try:
+        asyncio.run(call(manager_with(Factory(*behaviours))))
+    except MCPToolError:
+        assert status in ("tool_error", "failed")
+    after = calls()
+    assert {s: after[s] - before[s] for s in statuses} == {
+        s: int(s == status) for s in statuses
+    }
+    assert sample("mcp_tool_duration_seconds_count", tool="web_search") == duration + 1
+
+
+class BrokenLLM:
+    def __init__(self):
+        def create(**kw):
+            raise RuntimeError("proveedor caído")
+
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=create))
+
+
+def test_guard_llm_errors_are_counted_and_fail_open(monkeypatch):
+    monkeypatch.setattr(input_rail, "_get_client", BrokenLLM)
+    monkeypatch.setattr(output_rail, "_get_client", BrokenLLM)
+    before = {n: sample("llm_errors_total", node=n) for n in ("input_guard", "output_guard")}
+    assert asyncio.run(input_rail.check_input("q"))[0] == "pass"
+    assert asyncio.run(output_rail.check_hallucination("r" * 60, "ctx")) is None
+    for node, value in before.items():
+        assert sample("llm_errors_total", node=node) == value + 1
+
+
+def test_router_llm_error_is_counted_and_propagates(monkeypatch):
+    monkeypatch.setattr(router, "_get_client", BrokenLLM)
+    before = sample("llm_errors_total", node="router")
+    with pytest.raises(RuntimeError, match="proveedor caído"):
+        asyncio.run(router.router_node(base_state()))
+    assert sample("llm_errors_total", node="router") == before + 1
+
+
+@pytest.mark.parametrize("warning, inc", [("dudoso", 1), (None, 0)])
+def test_hallucination_warning_counter(monkeypatch, warning, inc):
+    async def check(*a):
+        return warning
+
+    monkeypatch.setattr(output_guard, "check_hallucination", check)
+    before = sample("guard_hallucination_warnings_total")
+    asyncio.run(output_guard.output_guard_node(base_state()))
+    assert sample("guard_hallucination_warnings_total") == before + inc

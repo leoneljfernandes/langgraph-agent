@@ -10,7 +10,7 @@ from openai import OpenAI
 
 from backend.config import settings
 from backend.llm import openai_client
-from backend.metrics import record_llm_usage
+from backend.metrics import record_llm_error, record_llm_usage
 from backend.agent.state import AgentState, Route
 
 SYSTEM_PROMPT = """Clasificá la siguiente pregunta del usuario en una de estas categorías:
@@ -41,15 +41,20 @@ async def router_node(state: AgentState) -> AgentState:
     """Clasifica la pregunta y decide qué herramientas usar."""
     client = _get_client()
 
-    resp = client.chat.completions.create(
-        model=settings.chat_model,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": state["question"]},
-        ],
-        temperature=0.1,
-        max_tokens=100,
-    )
+    try:
+        resp = client.chat.completions.create(
+            model=settings.chat_model,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": state["question"]},
+            ],
+            temperature=0.1,
+            max_tokens=100,
+        )
+    except Exception:
+        # El router no hace fail open: se cuenta el error y se propaga
+        record_llm_error("router")
+        raise
 
     record_llm_usage("router", getattr(resp, "usage", None))
     raw = resp.choices[0].message.content or "rag|default"

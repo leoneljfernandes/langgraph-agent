@@ -1,4 +1,5 @@
-"""Spans de OpenTelemetry del agente: uno raíz por corrida y uno por nodo.
+"""Spans de OpenTelemetry del agente (uno raíz por corrida y uno por nodo) y
+latencia de cada nodo en Prometheus.
 
 Los spans salen del tracer `AGENT_SCOPE`. El filtro de `backend.tracing` deja
 pasar ese scope a LangFuse; Tempo recibe todo lo del provider global. Así una
@@ -17,6 +18,7 @@ from opentelemetry.trace import Span, Status, StatusCode
 
 from backend.agent.state import AgentState
 from backend.config import settings
+from backend.metrics import AGENT_NODE_DURATION
 
 AGENT_SCOPE = "langgraph-agent.agent"
 
@@ -36,7 +38,7 @@ def _tracer() -> trace.Tracer:
 def instrument_node(
     name: str, fn: Callable[[AgentState], Awaitable[dict]]
 ) -> Callable[[AgentState], Awaitable[dict]]:
-    """Envuelve un nodo del grafo en el span `node.<name>`."""
+    """Envuelve un nodo del grafo en el span `node.<name>` y mide su duración."""
 
     @functools.wraps(fn)
     async def wrapper(state: AgentState) -> dict:
@@ -47,7 +49,9 @@ def instrument_node(
         ) as span:
             span.set_attribute("agent.node", name)
             try:
-                output = await fn(state)
+                # También cuenta la duración de los nodos que fallan
+                with AGENT_NODE_DURATION.labels(node=name).time():
+                    output = await fn(state)
             except Exception as exc:
                 # La cancelación (BaseException) no se marca como error del nodo
                 span.record_exception(exc)
