@@ -1,8 +1,22 @@
 # Grafana datasources provisioning — LangGraph-Agent
+# Grafana interpola $VAR en este archivo: las variables de entorno van como ${VAR}
+# y las propias de Grafana se escapan con $$. Los uid son fijos porque los usan
+# los dashboards y las correlaciones.
 apiVersion: 1
+
+# Un volumen grafana-data anterior tiene estos datasources con uids autogenerados;
+# se borran y se recrean en cada arranque (si no, Grafana no levanta).
+deleteDatasources:
+  - name: Prometheus
+    orgId: 1
+  - name: Tempo
+    orgId: 1
+  - name: Loki
+    orgId: 1
 
 datasources:
   - name: Prometheus
+    uid: prometheus
     type: prometheus
     access: proxy
     url: http://prometheus:9090
@@ -10,19 +24,52 @@ datasources:
     editable: false
 
   - name: Tempo
+    uid: tempo
     type: tempo
     access: proxy
     url: http://tempo:3200
     editable: false
     jsonData:
       httpMethod: GET
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: "-5m"
+        spanEndTimeShift: "5m"
+        customQuery: true
+        query: '{job="langgraph-agent"} | json | trace_id="$${__trace.traceId}"'
+      tracesToMetrics:
+        datasourceUid: prometheus
       serviceMap:
         datasourceUid: prometheus
+      nodeGraph:
+        enabled: true
 
   - name: Loki
+    uid: loki
     type: loki
     access: proxy
     url: http://loki:3100
     editable: false
     jsonData:
       maxLines: 1000
+      derivedFields:
+        - name: TraceID
+          # \s? porque JsonLineFormatter deja un espacio después de los dos puntos
+          matcherRegex: '"trace_id":\s?"(\w{32})"'
+          datasourceUid: tempo
+          url: "$${__value.raw}"
+
+  # API de LangFuse Cloud. Sin claves el datasource se crea igual, pero no autentica.
+  - name: LangFuse
+    uid: langfuse
+    type: yesoreyeram-infinity-datasource
+    access: proxy
+    url: ${LANGFUSE_BASE_URL}
+    basicAuth: true
+    basicAuthUser: ${LANGFUSE_PUBLIC_KEY}
+    editable: false
+    jsonData:
+      allowedHosts:
+        - ${LANGFUSE_BASE_URL}
+    secureJsonData:
+      basicAuthPassword: ${LANGFUSE_SECRET_KEY}
