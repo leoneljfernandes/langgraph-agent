@@ -54,7 +54,7 @@ services:
     ports:
       - "9091:9090"
     volumes:
-      - ./infra/monitoring/prometheus:/etc/prometheus:ro
+      - ./infra/monitoring/prometheus:/etc/prometheus:ro,z
       - prometheus-data:/prometheus
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
@@ -66,15 +66,15 @@ services:
 
   # ── Tempo (distributed traces) ────────────────────────────
   tempo:
-    image: grafana/tempo:latest
+    image: grafana/tempo:2.8.2
     container_name: langgraph-agent-tempo
     ports:
       - "3200:3200"   # Tempo HTTP
       - "4317:4317"   # OTLP gRPC
       - "4318:4318"   # OTLP HTTP
     volumes:
-      - ./infra/monitoring/tempo.yml:/etc/tempo/tempo.yml:ro
-      - tempo-data:/tmp/tempo
+      - ./infra/monitoring/tempo.yml:/etc/tempo/tempo.yml:ro,z
+      - tempo-data:/var/tempo
     command:
       - "-config.file=/etc/tempo/tempo.yml"
     restart: unless-stopped
@@ -86,8 +86,8 @@ services:
     ports:
       - "3100:3100"
     volumes:
-      - ./infra/monitoring/loki:/etc/loki:ro
-      - loki-data:/tmp/loki
+      - ./infra/monitoring/loki:/etc/loki:ro,z
+      - loki-data:/loki
     command:
       - "-config.file=/etc/loki/loki.yml"
     restart: unless-stopped
@@ -103,9 +103,9 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: admin
       GF_INSTALL_PLUGINS: ""
     volumes:
-      - ./infra/monitoring/grafana/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
-      - ./infra/monitoring/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
-      - ./infra/monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - ./infra/monitoring/grafana/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro,z
+      - ./infra/monitoring/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro,z
+      - ./infra/monitoring/grafana/dashboards:/etc/grafana/dashboards:ro,z
       - grafana-data:/var/lib/grafana
     depends_on:
       - prometheus
