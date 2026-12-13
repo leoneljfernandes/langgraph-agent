@@ -23,6 +23,9 @@ SYSTEM_PROMPT = """Clasificá la siguiente pregunta del usuario en una de estas 
 - **both**: Pregunta que combina conceptos técnicos con información actualizada.
   Ej: "Cómo implementar RAG con la última versión de LangChain", "Ejemplos actuales de agentes con MCP"
 
+Las preguntas sobre la propia conversación ("¿Qué pregunté antes?", "Resumí lo anterior") y los saludos
+("Hola", "Gracias") se clasifican como **rag**: se responden con el historial, nunca con la web.
+
 Respondé SOLO con una línea con el formato:
 rag|web|both|razón breve
 
