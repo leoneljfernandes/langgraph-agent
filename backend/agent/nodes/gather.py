@@ -16,12 +16,23 @@ async def gather_node(state: AgentState) -> AgentState:
             source += f" ({r['source_url']})"
         parts.append(f"Fragmento {i}:\n{r['content']}\n\nFuente: {source}")
 
-    # 2. Resultados web (desde MCP web-search)
-    for i, r in enumerate(state.get("web_results", []), start=1):
+    # 2. Resultados web (desde MCP web-search). Se numeran a continuación de los
+    # fragmentos RAG para que las citas [N] del LLM coincidan con `citations`.
+    citations = list(state.get("citations", []))
+    offset = len(state.get("retrieved_chunks", []))
+    for i, r in enumerate(state.get("web_results", []), start=offset + 1):
         title = r.get("title", "Sin título")
         snippet = r.get("snippet", "")
         url = r.get("url", "")
-        parts.append(f"Web {i}: {title}\n{snippet}\nFuente: {url}")
+        parts.append(f"Fragmento {i} (web): {title}\n{snippet}\n\nFuente: [{i}] {title} ({url})")
+        citations.append({
+            "index": i,
+            "title": title,
+            "source_url": url,
+            "snippet": snippet[:200],
+            "similarity": None,
+            "kind": "web",
+        })
 
     # 3. Historial de conversación (siempre incluido si existe)
     history = state.get("conversation_history", [])
@@ -38,4 +49,5 @@ async def gather_node(state: AgentState) -> AgentState:
     return {
         **state,
         "context": context,
+        "citations": citations,
     }

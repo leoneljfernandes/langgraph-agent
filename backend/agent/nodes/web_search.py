@@ -45,7 +45,5 @@ async def web_search_node(state: AgentState) -> AgentState:
         if current:
             web_results.append(current)
 
-    return {
-        **state,
-        "web_results": web_results,
-    }
+    # Update parcial: corre en paralelo con rag_tool (ver comentario allí).
+    return {"web_results": web_results}

@@ -38,10 +38,12 @@ async def rag_tool_node(state: AgentState) -> AgentState:
             "source_url": r.get("source_url", ""),
             "snippet": r["content"][:200],
             "similarity": r.get("similarity", 0),
+            "kind": "doc",
         })
 
+    # Update parcial: este nodo corre en paralelo con web_search (ruta "both"), y dos
+    # nodos de un mismo paso no pueden escribir el mismo canal (p. ej. `question`).
     return {
-        **state,
         "retrieved_chunks": results,
         "citations": citations,
     }

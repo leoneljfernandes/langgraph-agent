@@ -1,0 +1,86 @@
+"""Ejecuta el grafo REAL compilado (backend.agent.graph.agent) por cada ruta.
+
+Solo se simulan los servicios externos (LLM, embeddings, pgvector, MCP), así que
+no requiere API keys. Detecta errores de composición del grafo, p. ej. nodos
+paralelos que escriben el mismo canal de estado.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from backend.agent.graph import agent
+from backend.agent.nodes import input_guard, output_guard, rag_tool, router, synthesize, web_search
+from tests.test_stream import FakeOpenAI, base_state
+
+CHUNKS = [{"id": "c1", "title": "StateGraph docs", "source_url": "https://docs.example/sg",
+           "content": "StateGraph es un grafo de estado compartido.", "similarity": 0.9}]
+WEB = "1. LangGraph 0.4\n   Nueva versión estable.\n   https://github.com/langchain-ai/langgraph\n"
+
+
+class FakeRouterClient:
+    def __init__(self, route):
+        create = lambda **kw: SimpleNamespace(  # noqa: E731
+            choices=[SimpleNamespace(message=SimpleNamespace(content=f"{route}|test"))]
+        )
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=create))
+
+
+class FakeMCP:
+    async def call_tool(self, **kw):
+        return WEB
+
+
+@pytest.fixture
+def stub_services(monkeypatch):
+    async def ok_input(q):
+        return "pass", ""
+
+    async def embed(text):
+        return [0.0] * 3
+
+    async def match(**kw):
+        return CHUNKS
+
+    async def no_warning(*a, **k):
+        return None
+
+    monkeypatch.setattr(input_guard, "check_input", ok_input)
+    monkeypatch.setattr(rag_tool, "embed_text", embed)
+    monkeypatch.setattr(rag_tool, "match_embeddings", match)
+    monkeypatch.setattr(web_search, "get_mcp_client", lambda: FakeMCP())
+    monkeypatch.setattr(synthesize, "_get_client", lambda: FakeOpenAI(["Respuesta [1]"]))
+    monkeypatch.setattr(output_guard, "check_hallucination", no_warning)
+
+
+def run(route, monkeypatch):
+    monkeypatch.setattr(router, "_get_client", lambda: FakeRouterClient(route))
+    cfg = {"configurable": {"thread_id": f"t-{route}"}}
+    return asyncio.run(agent.ainvoke(base_state(session_id=None) | {"context": ""}, cfg))
+
+
+@pytest.mark.parametrize("route", ["rag", "web", "both"])
+def test_route_runs_end_to_end(route, stub_services, monkeypatch):
+    out = run(route, monkeypatch)
+    assert out["route"] == route
+    assert "Respuesta [1]" in out["response"]
+    assert bool(out["retrieved_chunks"]) == (route in ("rag", "both"))
+    assert bool(out["web_results"]) == (route in ("web", "both"))
+
+
+def test_web_results_become_numbered_citations(stub_services, monkeypatch):
+    out = run("both", monkeypatch)
+    cites = out["citations"]
+    assert [c["kind"] for c in cites] == ["doc", "web"]
+    assert [c["index"] for c in cites] == [1, 2]  # la web continúa la numeración RAG
+    assert cites[1]["source_url"].startswith("https://github.com/")
+    assert cites[1]["similarity"] is None
+    assert "[2]" in out["context"]
+
+
+def test_web_only_has_citations_starting_at_one(stub_services, monkeypatch):
+    out = run("web", monkeypatch)
+    assert [c["index"] for c in out["citations"]] == [1]

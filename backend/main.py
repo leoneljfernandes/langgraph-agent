@@ -59,7 +59,8 @@ class Citation(BaseModel):
     title: str
     source_url: str
     snippet: str
-    similarity: float
+    similarity: float | None = None  # None en fuentes web
+    kind: str = "doc"  # "doc" (RAG) | "web"
 
 
 class AskResponse(BaseModel):

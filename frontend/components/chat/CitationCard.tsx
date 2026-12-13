@@ -20,12 +20,13 @@ export function CitationCard({ citation }: { citation: Citation }) {
         <span className="min-w-0 flex-1 truncate font-mono text-[13px] leading-5 text-text-muted">
           {source_url.replace(/^https?:\/\//, "")}
         </span>
-        <span
-          className="rounded-full bg-bg-elevated px-2 py-1 text-xs font-medium text-route-rag"
-          title="Similitud"
-        >
-          {similarity.toFixed(2)}
-        </span>
+        {similarity == null ? (
+          <span className="rounded-full bg-bg-elevated px-2 py-1 text-xs font-medium text-route-web">Web</span>
+        ) : (
+          <span className="rounded-full bg-bg-elevated px-2 py-1 text-xs font-medium text-route-rag" title="Similitud">
+            {similarity.toFixed(2)}
+          </span>
+        )}
       </div>
     </Tag>
   );

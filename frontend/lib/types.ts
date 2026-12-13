@@ -7,7 +7,9 @@ export interface Citation {
   title: string;
   source_url: string;
   snippet: string;
-  similarity: number;
+  /** null en fuentes web */
+  similarity: number | null;
+  kind?: "doc" | "web";
 }
 
 /** Eventos SSE de POST /api/ask/stream */
