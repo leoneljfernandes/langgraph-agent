@@ -33,6 +33,12 @@ mcp-server-web-search = "backend.mcp.servers.web_search:main"
 requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
 
+# El paquete vive en ./backend (layout plano), no en src/: sin esto la instalación
+# editable apunta a src/ y `uv run langgraph-agent` falla con "No module named 'backend'".
+[tool.uv.build-backend]
+module-name = "backend"
+module-root = ""
+
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
