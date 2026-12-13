@@ -43,8 +43,10 @@ jobs:
         env:
           PYTHONPATH: "."
 
-      - name: Run guardrail eval
-        run: uv run python tests/eval_runner.py --guards-only
+      # Guardrails + router. Sale con código 1 si bajan de los umbrales (ver --help).
+      - name: Run guardrail + router eval
+        shell: bash  # activa pipefail: si el eval falla, el paso falla aunque pase por tee
+        run: uv run python tests/eval_runner.py --guards-only | tee guardrails-report.txt
         env:
           PYTHONPATH: "."
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -53,15 +55,46 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: eval-report
-          path: |
-            .pytest_cache/
-            tests/golden_queries.json
-          retention-days: 7
+          name: guardrails-report
+          path: guardrails-report.txt
+          retention-days: 14
+
+  rag:
+    name: RAG eval (RAGAS)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Run RAGAS eval
+        shell: bash  # activa pipefail
+        run: uv run python tests/eval_runner.py --rag-only | tee rag-report.txt
+        env:
+          PYTHONPATH: "."
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+
+      - name: Upload eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rag-report
+          path: rag-report.txt
+          retention-days: 14
 
   notify:
     name: Notify on failure
-    needs: guardrails
+    needs: [guardrails, rag]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     steps:

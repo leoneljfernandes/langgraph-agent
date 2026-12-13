@@ -101,7 +101,7 @@ El *golden dataset* (`tests/golden_queries.json`) tiene 12 consultas: 6 de RAG, 
 
 ```bash
 uv run python tests/eval_runner.py                    # evaluación completa
-uv run python tests/eval_runner.py --guards-only      # solo guardrails
+uv run python tests/eval_runner.py --guards-only      # guardrails + router (sin RAGAS)
 uv run python tests/eval_runner.py --rag-only         # solo RAGAS
 uv run python tests/eval_runner.py --json             # salida JSON
 uv run python tests/eval_runner.py --save-to-supabase # guarda en la tabla `evals`
@@ -109,7 +109,10 @@ uv run python tests/eval_runner.py --save-to-supabase # guarda en la tabla `eval
 
 **Tests unitarios** (sin API keys, el LLM y Supabase están simulados): `tests/test_guardrails.py` (estructura del dataset, citas y grafo) y `tests/test_stream.py` (streaming de tokens, persistencia del historial y bloqueos). Se corren con `uv run pytest`.
 
-**CI** (`.github/workflows/nightly-eval.yml`): todos los días a las 04:00 UTC y bajo demanda ejecuta los tests unitarios y la evaluación de guardrails, y publica el reporte como artefacto. El router y RAGAS se corren a mano.
+**CI** (`.github/workflows/`):
+
+- `ci.yml` (cada push y PR, sin secrets): tests del backend y, para el frontend, lint, tipos y build.
+- `nightly-eval.yml` (04:00 UTC y bajo demanda): evals de guardrails + router y evals RAGAS, con reporte como artefacto. **Falla** si no se alcanzan los umbrales del runner: `--min-guard-rate` (90 %), `--min-router-rate` (75 %) y `--min-faithfulness` (0,7). Requiere los secrets `OPENROUTER_API_KEY`, `SUPABASE_URL` y `SUPABASE_SERVICE_KEY`.
 
 ### Observabilidad
 
@@ -245,7 +248,7 @@ Levanta LangFuse, Prometheus, Grafana, Tempo y Loki (puertos en la tabla de [Obs
 
 ```bash
 uv run pytest                                  # unitarios, sin API keys
-uv run python tests/eval_runner.py --guards-only   # evals contra el LLM (usa OpenRouter)
+uv run python tests/eval_runner.py --guards-only   # evals contra el LLM (usa OpenRouter); exit 1 si bajan de los umbrales
 ```
 
 ### Problemas frecuentes

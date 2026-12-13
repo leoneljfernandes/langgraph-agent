@@ -412,6 +412,41 @@ async def save_to_supabase(
         print(f"  ⚠️  Error guardando resumen en Supabase: {e}")
 
 
+# ── Umbrales (para CI) ──────────────────────────────────────
+
+def check_thresholds(
+    guard_results: list[dict],
+    router_results: list[dict],
+    rag_results: list[dict],
+    min_guard_rate: float,
+    min_router_rate: float,
+    min_faithfulness: float,
+) -> list[str]:
+    """Devuelve las violaciones de umbral (lista vacía = todo bien).
+
+    Solo evalúa las baterías que efectivamente se ejecutaron.
+    """
+    failures: list[str] = []
+
+    if guard_results:
+        rate = compute_guardrail_summary(guard_results)["rate"]
+        if rate < min_guard_rate:
+            failures.append(f"guardrails: {rate}% < {min_guard_rate}%")
+
+    router = compute_router_summary(router_results) if router_results else None
+    if router and router["total"] and router["rate"] < min_router_rate:
+        failures.append(f"router: {router['rate']}% < {min_router_rate}%")
+
+    if rag_results:
+        rag = compute_rag_summary(rag_results)
+        if rag["passed"] == 0 and rag["total"]:
+            failures.append("rag: ninguna query pudo evaluarse o aprobó")
+        elif rag["avg_faithfulness"] < min_faithfulness:
+            failures.append(f"rag: faithfulness {rag['avg_faithfulness']} < {min_faithfulness}")
+
+    return failures
+
+
 # ── Main ────────────────────────────────────────────────────
 
 async def main() -> None:
@@ -421,7 +456,7 @@ async def main() -> None:
     parser.add_argument(
         "--guards-only",
         action="store_true",
-        help="Evaluar solo guardrails (más rápido)",
+        help="Evaluar solo guardrails y router, sin RAGAS (más rápido)",
     )
     parser.add_argument(
         "--rag-only",
@@ -438,6 +473,12 @@ async def main() -> None:
         action="store_true",
         help="Guardar resultados en Supabase",
     )
+    parser.add_argument("--min-guard-rate", type=float, default=90.0,
+                        help="%% mínimo de guardrails correctos; por debajo, exit 1 (default 90)")
+    parser.add_argument("--min-router-rate", type=float, default=75.0,
+                        help="%% mínimo de rutas correctas; por debajo, exit 1 (default 75)")
+    parser.add_argument("--min-faithfulness", type=float, default=0.7,
+                        help="faithfulness promedio mínimo (RAGAS); por debajo, exit 1 (default 0.7)")
     parser.add_argument(
         "--queries",
         type=str,
@@ -501,6 +542,17 @@ async def main() -> None:
     # ── Guardar en Supabase ─────────────────────────────────
     if args.save_to_supabase:
         await save_to_supabase(guard_results, router_results, rag_results, elapsed)
+
+    # ── Código de salida: la CI debe fallar ante regresiones ─
+    failures = check_thresholds(
+        guard_results, router_results, rag_results,
+        args.min_guard_rate, args.min_router_rate, args.min_faithfulness,
+    )
+    if failures:
+        print("\n❌ Umbrales no alcanzados:", file=sys.stderr)
+        for f in failures:
+            print(f"   - {f}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
